@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""Check the client on Unix. Offline unless --fetch-std is explicitly requested."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import sys
+
+sys.dont_write_bytecode = True
+from tools.client import Compiler, MAC_ARM, NAME, TARGETS, output
+from tools.local import WORK, require, save, sha
+from tools.rust_std import sysroot
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fetch-std", action="store_true", help="download missing Rust targets to .work only")
+    parser.add_argument("--package", action="store_true", help="stage only successfully linked local previews")
+    args = parser.parse_args()
+    rust = Compiler()
+    host = rust.host
+    target_dir = WORK / "cross" / rust.release
+    report = dict(compiler=rust.version, host=host, targets={})
+    targets = list(dict.fromkeys([host, *TARGETS]))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        roots = list(pool.map(lambda t: sysroot(rust.rustlib, t, rust.release, args.fetch_std), targets))
+
+    for target, (root, entry) in zip(targets, roots):
+        report["targets"][target] = entry
+        if "level" in entry:
+            print(f"{target}: {entry['level']}", flush=True)
+            continue
+
+        link = (target == host or (target.endswith("-musl") and rust.lld.is_file()) or
+                (target.endswith("-apple-darwin") and host.endswith("-apple-darwin")))
+        if link:
+            daemon = None
+            if args.package and target == MAC_ARM:
+                from tools.daemon import JAR, verify
+                require(JAR.is_file(), "Run just daemon on the authorized build machine first")
+                verify(JAR.read_bytes())
+                daemon = JAR
+            rust.cargo(target, target_dir, "build", sysroot=root, daemon=daemon)
+            binary = target_dir / target / "release" / NAME
+            entry.update(level="linked", format=output("file", "-b", str(binary)), sha256=sha(binary))
+            if target == host:
+                rust.cargo(target, target_dir, "test", "--all-targets", sysroot=root, daemon=daemon)
+                entry["level"] = "ran client tests"
+            if args.package and target in TARGETS:
+                from tools.delivery import package
+                archive = package(target, binary, WORK / "packages" / rust.release, smoke=target == host)
+                entry.update(archive=archive.name, archiveSha256=sha(archive))
+        else:
+            rust.cargo(target, target_dir, "check", "--all-targets", sysroot=root)
+            entry["level"] = "checked"
+        print(f"{target}: {entry['level']}", flush=True)
+    require(report["targets"][host]["level"] == "ran client tests", "Missing native Rust stdlib")
+    if args.package:
+        sums = sorted(f"{r['archiveSha256']}  {r['archive']}\n"
+                      for r in report["targets"].values() if "archive" in r)
+        require(sums, "No linked delivery targets")
+        (WORK / "packages" / rust.release / "SHA256SUMS").write_bytes("".join(sums).encode())
+    save("cross-check.json", report)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,102 @@
+name: ijctl candidate delivery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check manual delivery ref against cli/Cargo.toml
+        run: python3 -B -m tools.delivery preflight
+
+  tests:
+    needs: preflight
+    uses: ./.github/workflows/test.yml
+
+  package:
+    needs: tests
+    env:
+      RUST_VERSION: ${{ needs.tests.outputs.rust_version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15,        target: aarch64-apple-darwin}
+          - {runner: macos-15-intel,  target: x86_64-apple-darwin}
+          - {runner: ubuntu-24.04,    target: x86_64-unknown-linux-musl, host: x86_64-unknown-linux-gnu}
+          - {runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, host: aarch64-unknown-linux-gnu}
+          - {runner: windows-2025,    target: x86_64-pc-windows-msvc}
+          - {runner: windows-11-arm,  target: aarch64-pc-windows-msvc}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install matching toolchain on the ephemeral runner
+        run: rustup toolchain install ${{ env.RUST_VERSION }}-${{ matrix.host || matrix.target }} --profile minimal --target ${{ matrix.target }} --no-self-update
+      - name: Fetch locked crates
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}-${{ matrix.host || matrix.target }}
+        run: cargo fetch --manifest-path cli/Cargo.toml --locked --target ${{ matrix.target }}
+      - name: Fetch only the pinned project daemon (no commercial engine)
+        if: matrix.target == 'aarch64-apple-darwin'
+        env:
+          IJCTL_DAEMON_URL: ${{ vars.IJCTL_DAEMON_URL }}
+        run: python3 -B -m tools.daemon
+      - name: Native tests, build, archive checks and isolated smoke test
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.RUST_VERSION }}-${{ matrix.host || matrix.target }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -B -m tools.delivery native --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: candidate-${{ matrix.target }}
+          path: |
+            out/candidate/ijctl-*.tar.gz
+            out/candidate/ijctl-*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  delivery:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: candidate-*
+          path: out/incoming
+          merge-multiple: false
+      - name: Require all six targets from this run and generate checksums
+        run: |
+          python3 -B -m tools.delivery assemble
+          cd out/delivery
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ijctl-delivery-${{ github.sha }}
+          path: |
+            out/delivery/ijctl-*.tar.gz
+            out/delivery/ijctl-*.zip
+            out/delivery/SHA256SUMS
+            out/delivery/REVISION
+            out/delivery/LICENSE
+            out/delivery/THIRD_PARTY_NOTICES.md
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

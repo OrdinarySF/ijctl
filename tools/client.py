@@ -1,0 +1,54 @@
+"""Rust build shared by the local cross-check and native CI jobs (including Windows)."""
+import os
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+MANIFEST = (ROOT / "cli/Cargo.toml").read_text()
+NAME, = re.findall(r'^name = "([a-z][a-z0-9_-]*)"$', MANIFEST, re.M)
+VERSION, = re.findall(r'^version = "([0-9]+\.[0-9]+\.[0-9]+)"$', MANIFEST, re.M)
+MAC_ARM = "aarch64-apple-darwin"
+TARGETS = (MAC_ARM, "x86_64-apple-darwin",
+           "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl",
+           "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc")
+
+
+def output(*cmd):
+    return subprocess.check_output(cmd, text=True).strip()
+
+
+class Compiler:
+    def __init__(self):
+        version = output("rustc", "-vV").splitlines()
+        info = dict(line.split(": ", 1) for line in version if ": " in line)
+        self.version = version[0]
+        self.host = info["host"]
+        self.release = info["release"]
+        self.root = Path(output("rustc", "--print", "sysroot"))
+        self.rustlib = self.root / "lib/rustlib"
+        self.lld = self.rustlib / self.host / "bin/rust-lld"
+
+    def cargo(self, target, target_dir, command, *args, sysroot=None, daemon=None, release=True):
+        # Do not embed local source paths (including those of std and registry crates)
+        # in panic locations. Cargo applies these flags to the target, not host build scripts.
+        cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+        flags = [f"--remap-path-prefix={path}={alias}" for path, alias in (
+            (Path.home(), "/home/build"), (ROOT, f"/{NAME}"), (cargo_home, "/cargo"), (self.root, "/rust")
+        )]
+        if sysroot:
+            flags.append(f"--sysroot={sysroot}")
+        if target.endswith("-musl") and self.lld.is_file():
+            flags += [f"-Clinker={self.lld}", "-Clink-self-contained=yes"]
+        env = dict(os.environ, CARGO_TARGET_DIR=str(target_dir), CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
+        features = []
+        if daemon:
+            if target != MAC_ARM:
+                raise ValueError("Embedded daemon requires macOS ARM64")
+            env["IJCTL_DAEMON_JAR"] = str(daemon.resolve(strict=True))
+            features = ["--features", "standalone"]
+        profile = ["--release"] if release else []
+        # Caller arguments may include Clippy's "--"; keep Cargo options before them.
+        subprocess.run(["cargo", command, *features, "--locked", "--offline", *profile,
+                        "--manifest-path", ROOT / "cli/Cargo.toml", "--target", target, *args],
+                       check=True, cwd=ROOT, env=env)
