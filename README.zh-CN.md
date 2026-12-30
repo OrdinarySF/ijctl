@@ -4,18 +4,20 @@
 
 在终端里查找 **Java 和 Kotlin 方法在生产代码中的直接调用**。输入方法签名，得到文件路径和行号。IntelliJ Server 负责解析重载、跨模块和跨语言调用，不用打开 IntelliJ IDEA。
 
-**源码版**支持在 **macOS（Apple 芯片）** 上分析 Maven、Gradle JVM 和 IntelliJ IDEA（JPS）项目。GitHub 和 npm 上的 [v0.0.1 发行版](https://github.com/OrdinarySF/ijctl/releases/tag/v0.0.1) 仍只支持 Maven 和 Java。使用 Gradle、JPS 或 Kotlin 时，请先[从源码构建](#从源码构建)，改用 `out/debug/ijctl`。其他平台仅有协议客户端。ijctl 是独立项目，并非 JetBrains 官方产品。
+在 **macOS（Apple 芯片）** 上，ijctl 支持分析 Maven、Gradle JVM 和 IntelliJ IDEA（JPS）项目。其他平台仅有协议客户端。ijctl 是独立项目，并非 JetBrains 官方产品。
 
 [安装与授权](docs/INSTALL.md) · [构建与测试](docs/DEVELOPMENT.md) · [变更记录](CHANGELOG.md)
 
 ## 安装
 
-从 [GitHub Release](https://github.com/OrdinarySF/ijctl/releases/tag/v0.0.1) 下载经 Developer ID 签名和 Apple 公证的 **v0.0.1** 单文件版，按[安装说明](docs/INSTALL.md#macos-arm64单文件分析版)核对摘要、验签并加入 PATH。直接下载不需要 Node.js。
+**从 v0.0.1 升级？** 请先在各个运行中的项目里执行 `ijctl stop`，确保升级后的首次查询启动新版服务。
+
+从 [GitHub Release](https://github.com/OrdinarySF/ijctl/releases/tag/v0.0.2) 下载经 Developer ID 签名和 Apple 公证的 **v0.0.2** 单文件版，按[安装说明](docs/INSTALL.md#macos-arm64单文件分析版)核对摘要、验签并加入 PATH。直接下载不需要 Node.js。
 
 使用原生 ARM64 版 Node.js 的用户也可以通过 npm 安装同一份可执行文件。包名是 [@wahr/ijctl](https://www.npmjs.com/package/@wahr/ijctl)，安装后的命令是 `ijctl`：
 
 ```sh
-npm install -g @wahr/ijctl@0.0.1
+npm install -g @wahr/ijctl@0.0.2
 ijctl --version
 ```
 
@@ -45,7 +47,7 @@ ijctl --json refs 'com.example.UserService#getUser(java.lang.Long)'
 
 若类名或方法名有歧义，ijctl 会列出候选签名，而不会猜测。参数按泛型擦除后的 JVM 类型匹配。
 
-例如，`demo.Target` 声明了 `fun ping(i: Int)`，源码版可以用 `Target#ping(Int)` 或 `Target#ping(int)` 查询，返回的签名是 `demo.Target#ping(int)`。查询 `Calls.kt` 中的顶层函数时使用 JVM 类名，例如 `CallsKt#invokeIt()`。结果同时包含 Java 和 Kotlin 调用位置。
+例如，`demo.Target` 声明了 `fun ping(i: Int)`，可以用 `Target#ping(Int)` 或 `Target#ping(int)` 查询，返回的签名是 `demo.Target#ping(int)`。查询 `Calls.kt` 中的顶层函数时使用 JVM 类名，例如 `CallsKt#invokeIt()`。结果同时包含 Java 和 Kotlin 调用位置。
 
 | JSON 字段 | 含义 |
 |---|---|
@@ -62,7 +64,7 @@ ijctl --json refs 'com.example.UserService#getUser(java.lang.Long)'
 | `ijctl refs 'Class#method(Type)'` | 查询项目内声明的方法，按需启动服务 |
 | `ijctl start` | 提前导入项目或恢复索引 |
 | `ijctl status` | 查看当前项目的进程和索引概况，不启动服务 |
-| `ijctl refresh src/main/java/example/User.java` | 按项目相对路径同步已知源码文件，源码版也接受 `.kt` 文件 |
+| `ijctl refresh src/main/java/example/User.java` | 按项目相对路径同步已知的 `.java` 或 `.kt` 文件 |
 | `ijctl stop` | 停止当前项目的服务，等待索引刷盘 |
 | `ijctl uninstall --dry-run` | 仅限手动安装的单文件版。预览卸载范围。去掉 `--dry-run` 后交互确认，涉及当前 `IJCTL_HOME` 下的**所有项目** |
 
@@ -72,10 +74,10 @@ ijctl --json refs 'com.example.UserService#getUser(java.lang.Long)'
 
 ijctl 从当前目录向上查找项目根目录，遇到 Git 边界停止。也可用 `IJCTL_PROJECT` 指定根目录的绝对路径。
 
-- **Maven**：需要 `pom.xml`，多模块项目须显式声明子模块。v0.0.1 只索引 Java 文件，在混合项目中会遗漏 Kotlin 调用。
-- **Gradle（源码版）**：识别 `settings.gradle[.kts]` 或 `build.gradle[.kts]`。IntelliJ Server 负责导入构建配置和子项目。快照包含构建脚本、Wrapper 属性和标准版本目录，不复制 `gradlew`、Wrapper JAR 或 `gradle.properties`。依赖未复制文件的项目可能无法导入。
-- **IntelliJ IDEA / JPS（源码版）**：没有 Maven 或 Gradle 构建文件时，读取 `.idea/modules.xml`、`.idea/misc.xml` 中的项目 SDK 和声明的 `.iml` 文件。源码目录需位于项目内的 `src/` 或 `test/` 下，测试分类由模块模型决定。
-- **Maven 和 Gradle 源码根**：源码版索引 `src/main/{java,kotlin}` 和 `src/test/{java,kotlin}` 下的 `.java`、`.kt` 文件。
+- **Maven**：需要 `pom.xml`，多模块项目须显式声明子模块。
+- **Gradle JVM**：识别 `settings.gradle[.kts]` 或 `build.gradle[.kts]`。IntelliJ Server 负责导入构建配置和子项目。快照包含构建脚本、Wrapper 属性和标准版本目录，不复制 `gradlew`、Wrapper JAR 或 `gradle.properties`。依赖未复制文件的项目可能无法导入。
+- **IntelliJ IDEA / JPS**：没有 Maven 或 Gradle 构建文件时，读取 `.idea/modules.xml`、`.idea/misc.xml` 中的项目 SDK 和声明的 `.iml` 文件。源码目录需位于项目内的 `src/` 或 `test/` 下，测试分类由模块模型决定。
+- **Maven 和 Gradle 源码根**：索引 `src/main/{java,kotlin}` 和 `src/test/{java,kotlin}` 下的 `.java`、`.kt` 文件。
 - **查询范围**：`locations` 排除测试调用和 `target::ping` 这类方法引用。当前范围不包括 Bazel、Android、Kotlin Multiplatform、生成代码和其他源码布局。
 - **更新**：每个项目有独立的快照、日志和索引，默认位于 `~/.ijctl/projects/`。编辑已有文件后再次查询即可。新增、删除、重命名文件或更改构建配置、SDK、依赖后，请先执行 `ijctl stop` 再查询。
 - **生命周期**：默认空闲 15 分钟后自动退出。卸载保留原项目、IntelliJ Server、JetBrains 授权和用户仓库。

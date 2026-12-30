@@ -4,20 +4,22 @@
 
 **Find direct calls to Java and Kotlin methods in production code.** Give ijctl a signature and get file paths and line numbers. IntelliJ Server resolves overloads and calls across modules and languages, without opening IntelliJ IDEA.
 
-The **source build** supports Maven, Gradle JVM and IntelliJ IDEA (JPS) projects on **macOS (Apple silicon)**. The [v0.0.1 release](https://github.com/OrdinarySF/ijctl/releases/tag/v0.0.1) on GitHub and npm supports Maven and Java only. For Gradle, JPS or Kotlin, [build from source](#building-from-source) and use `out/debug/ijctl` instead. Other platforms have thin clients only. ijctl is an independent project, not a JetBrains product.
+On **macOS (Apple silicon)**, ijctl analyzes Maven, Gradle JVM and IntelliJ IDEA (JPS) projects. Other platforms have thin clients only. ijctl is an independent project, not a JetBrains product.
 
 Further reading (in Chinese): [Installation and licensing](docs/INSTALL.md) · [Building and testing](docs/DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
 ## Installation
 
-Both options install **v0.0.1**, the same native executable signed with a Developer ID and notarized by Apple.
+Both options install the same **v0.0.2** native executable, signed with a Developer ID and notarized by Apple.
 
-**Direct download:** Get the archive and `SHA256SUMS` from the [GitHub release](https://github.com/OrdinarySF/ijctl/releases/tag/v0.0.1). Follow the [installation guide](docs/INSTALL.md#macos-arm64单文件分析版) to verify the checksum and signature and add `ijctl` to your `PATH`. No Node.js installation is required.
+**Upgrading from v0.0.1?** Run `ijctl stop` in each active project before upgrading so the next query starts the new daemon.
+
+**Direct download:** Get the archive and `SHA256SUMS` from the [GitHub release](https://github.com/OrdinarySF/ijctl/releases/tag/v0.0.2). Follow the [installation guide](docs/INSTALL.md#macos-arm64单文件分析版) to verify the checksum and signature and add `ijctl` to your `PATH`. No Node.js installation is required.
 
 **npm:** With a native ARM64 build of Node.js, install [@wahr/ijctl](https://www.npmjs.com/package/@wahr/ijctl). The command is `ijctl`:
 
 ```sh
-npm install -g @wahr/ijctl@0.0.1
+npm install -g @wahr/ijctl@0.0.2
 ijctl --version
 ```
 
@@ -47,7 +49,7 @@ ijctl --json refs 'com.example.UserService#getUser(java.lang.Long)'
 
 If a class or method name is ambiguous, ijctl lists candidate signatures instead of guessing. It matches erased JVM parameter types.
 
-For example, if `demo.Target` declares `fun ping(i: Int)`, the source build accepts `Target#ping(Int)` or `Target#ping(int)` and returns `demo.Target#ping(int)`. For a top-level function in `Calls.kt`, use the JVM class name, typically `CallsKt#invokeIt()`. Java and Kotlin callers appear in the same result.
+For example, if `demo.Target` declares `fun ping(i: Int)`, ijctl accepts `Target#ping(Int)` or `Target#ping(int)` and returns `demo.Target#ping(int)`. For a top-level function in `Calls.kt`, use the JVM class name, typically `CallsKt#invokeIt()`. Java and Kotlin callers appear in the same result.
 
 | JSON field | Meaning |
 |---|---|
@@ -64,7 +66,7 @@ These are static call sites, not a list of implementations or a runtime call gra
 | `ijctl refs 'Class#method(Type)'` | Find calls to a method declared in the project. Starts the daemon if needed. |
 | `ijctl start` | Import the project or restore its index before the first query. |
 | `ijctl status` | Show the current project's process and index status without starting the daemon. |
-| `ijctl refresh src/main/java/example/User.java` | Sync a known source file using its project-relative path. The source build also accepts `.kt` files. |
+| `ijctl refresh src/main/java/example/User.java` | Sync a known `.java` or `.kt` file using its project-relative path. |
 | `ijctl stop` | Stop the current project's daemon and wait for it to flush the index to disk. |
 | `ijctl uninstall --dry-run` | Preview removal of a manually installed executable and managed state for **all projects** under the current `IJCTL_HOME`. Omit `--dry-run` to confirm interactively. |
 
@@ -76,10 +78,10 @@ Exit codes: `0` success (including zero matches), `1` analysis failed, `2` inval
 
 ijctl searches upward for the project root, stopping at a Git boundary. Set `IJCTL_PROJECT` to an absolute directory to select a root explicitly.
 
-- **Maven:** Use a `pom.xml` with explicitly declared modules. With v0.0.1, only Java source files are indexed, so calls from Kotlin are missing in mixed projects.
-- **Gradle (source build):** Use `settings.gradle[.kts]` or `build.gradle[.kts]`. IntelliJ Server imports the build, including subprojects. The snapshot includes build scripts, wrapper properties and the standard version catalog, not `gradlew`, its JAR, or `gradle.properties`. Projects that depend on omitted files may fail to import.
-- **IntelliJ IDEA / JPS (source build):** For projects without a Maven or Gradle build, ijctl reads `.idea/modules.xml`, the project SDK in `.idea/misc.xml` and the declared `.iml` files. Use in-project source folders under `src/` or `test/`. The module model determines which calls are in tests.
-- **Maven and Gradle source roots:** The source build indexes `.java` and `.kt` files under `src/main/{java,kotlin}` and `src/test/{java,kotlin}`.
+- **Maven:** Use a `pom.xml` with explicitly declared modules.
+- **Gradle JVM:** Use `settings.gradle[.kts]` or `build.gradle[.kts]`. IntelliJ Server imports the build, including subprojects. The snapshot includes build scripts, wrapper properties and the standard version catalog, not `gradlew`, its JAR, or `gradle.properties`. Projects that depend on omitted files may fail to import.
+- **IntelliJ IDEA / JPS:** For projects without a Maven or Gradle build, ijctl reads `.idea/modules.xml`, the project SDK in `.idea/misc.xml` and the declared `.iml` files. Use in-project source folders under `src/` or `test/`. The module model determines which calls are in tests.
+- **Maven and Gradle source roots:** ijctl indexes `.java` and `.kt` files under `src/main/{java,kotlin}` and `src/test/{java,kotlin}`.
 - **Query scope:** Test calls and method references such as `target::ping` are excluded from `locations`. Bazel, Android, Kotlin Multiplatform, generated code and other source layouts are outside this scope.
 - **Updates:** Each project has its own snapshot, logs and index under `~/.ijctl/projects/` by default. The next query picks up edits to existing files. After adding, deleting or renaming files, or changing build configuration, the SDK or dependencies, run `ijctl stop` before querying again.
 - **Lifecycle:** The daemon exits after 15 minutes of inactivity by default. Uninstalling ijctl leaves your checkout, IntelliJ Server, JetBrains license and user repositories intact.

@@ -1,6 +1,6 @@
 # ijctl 候选包交付
 
-## v0.0.1 发布前检查
+## 发布前检查
 
 **候选构建不等于已发布。** 对外说明应将 macOS Apple Silicon 独立版与五个仅能连接现有服务的客户端分开。程序名与版本由 [Cargo.toml](../cli/Cargo.toml) 提供；`--version`、帮助、归档命名和标签校验须一致。
 
@@ -61,7 +61,7 @@ npm 只分发已签名、公证的 macOS ARM64 独立版。不要从仓库根目
 1. 在独立空目录准备 `package.json`、`README.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 和 `bin/ijctl`（0755）。从已验签的正式归档提取程序，不重编译、不改签。命令名和版本取自 [Cargo.toml](../cli/Cargo.toml)。npm 包名加上 `@wahr/` 作用域，设为 `@wahr/ijctl`；可执行文件仍叫 `ijctl`。
 2. 清单限定 `"os": ["darwin"]`、`"cpu": ["arm64"]` 和 `"bin": {"ijctl": "bin/ijctl"}`。使用 `files` 白名单，不添加安装脚本或依赖。
 3. 用 `npm pack --ignore-scripts` 生成包，核对五个文件、权限和可执行文件摘要。在临时前缀测试安装、命令链接、签名、公证、`npx` 与 npm 卸载。不要用 `ijctl uninstall` 移除 npm 链接。
-4. 只发布验收过的 `.tgz`。先执行 `npm publish <包路径> --access public --tag latest --dry-run`，核实账号和官方 registry 后再正式发布。发布后从公共 registry 重新安装，复核版本、完整性和签名。不要把发布凭据写入仓库或 CI。
+4. 只发布验收过的 `.tgz`。使用已核验的公开 HTTPS 制品地址，避免 npm 将本机路径写入公开元数据。先执行 `npm publish <制品地址> --access public --tag latest --ignore-scripts --dry-run`。另行核对实际待上传的清单及附件：`_from`、`_resolved` 不含本机路径或临时签名参数，`gitHead` 对应发布提交，附件与验收包逐字节一致。核实账号和官方 registry 后再正式发布。发布后从公共 registry 重新安装，复核版本、元数据、完整性和签名。不要把发布凭据写入仓库或 CI。
 
 ## 维护者本地验收
 
