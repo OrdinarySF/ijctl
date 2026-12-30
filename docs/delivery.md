@@ -23,7 +23,7 @@
 
 Kotlin 代码使用固定版 IntelliJ Server 内部 API，不能只用通用 JVM SDK 编译。构建机器和最终用户的依赖不同。
 
-1. 维护者在获准的 macOS ARM64 机器上按[构建说明](DEVELOPMENT.md)设置 `IJCTL_SERVER_HOME` 并准备 `kotlinc` 2.4.10，执行 `just daemon`（兼容 `./build --jar-only`）。将生成 `.work/ijctl-daemon.jar` 和 `.work/ijctl-daemon.lock`。只打包新编译的自研顶层 class 和引擎版本，不打包引擎库、授权、业务源码、机器路径或 Kotlin 运行库。
+1. 维护者在获准的 macOS ARM64 机器上按[构建说明](DEVELOPMENT.md)设置 `IJCTL_SERVER_HOME` 并准备 `kotlinc` 2.4.10，执行 `just daemon`（兼容 `./build --jar-only`）。将生成 `out/daemon/ijctl-daemon.jar` 和 `out/daemon/ijctl-daemon.lock`。只打包新编译的自研顶层 class 和引擎版本，不打包引擎库、授权、业务源码、机器路径或 Kotlin 运行库。
 2. 修改 Kotlin 源码后需重新构建、检查归档和许可、更新 [tools/daemon.lock](../tools/daemon.lock) 并完成实际引擎验证。锁记录源码摘要、引擎版本、JAR 字节数和 SHA-256。不要把 JAR 提交进 Git。仅改 Rust 时可复用同一 JAR。
 3. 交付前由获授权的维护者将核验过的 **自研 JAR** 放到团队可控的制品服务，设置仓库变量 `IJCTL_DAEMON_URL` 为直接 HTTPS 地址。不在 URL 中携带凭据，不接受重定向。本地已有 JAR 不代表 GitHub 已配置该输入。
 4. 手动打包的 macOS ARM64 job 通过 [tools/daemon.py](../tools/daemon.py) 下载并核对锁，编译 `--features standalone`，以 `include_bytes!` 嵌入精确字节。缺地址、错版本、源码与锁不一致、摘要不符均失败，不能静默退回薄客户端。汇总任务从最终二进制再次核对内嵌内容。用户无需接触此 URL 或单独安装 JAR。
@@ -35,7 +35,7 @@ PR、推送至 `main` 或手动选择 **ijctl tests** 时运行。不要求配�
 1. Ubuntu 运行 Rust 格式检查和 Python 构建、打包策略测试，包括核对 Kotlin 源码与 `tools/daemon.lock`。这一步不编译或执行 Kotlin。
 2. Linux musl 和 Windows MSVC 各测 x86_64、ARM64，加上 macOS ARM64，共五个原生任务。每个任务都安装对应架构的 Rust 工具链，运行严格 Clippy、单元测试和客户端协议测试。Linux 使用同架构的 GNU 宿主工具链链接 musl；Windows 使用对应的 MSVC 工具链，仅走 TCP。
 3. Linux、Windows 的[测试入口](../test/ci.py)复用[交付打包器](../tools/delivery.py)，在临时目录生成 tar.gz 或 ZIP，检查文件格式、架构、成员和路径。从包中恢复程序，在含空格的安装路径下执行，检查版本、帮助、空状态、停止以及无本地服务时的错误。临时包随任务清理。
-4. macOS ARM64 另用临时占位文件编译并测试独立版启动器，覆盖安装、授权提示、项目选择、缺引擎时的错误和卸载保护。占位版本不打包。真实授权、Maven 导入和 PSI 结果仍需在授权机器上验收。
+4. macOS ARM64 另用临时占位文件编译并测试独立版启动器，覆盖安装、授权提示、项目选择、缺引擎时的错误和卸载保护。占位版本不打包。真实授权、Maven / Gradle / JPS 导入和 Java / Kotlin PSI 结果仍需在授权机器上验收，见[真实引擎测试](DEVELOPMENT.md#真实引擎测试)。
 
 ## 手动交付：ijctl candidate delivery
 
@@ -67,10 +67,10 @@ npm 只分发已签名、公证的 macOS ARM64 独立版。不要从仓库根目
 
 ```sh
 just ci                              # 本机测试 CI，不是六平台交付验收
-just release                         # 核验嵌入并生成 ./ijctl 和 out/ijctl
+just release                         # 核验嵌入，生成 out/release/ijctl 和 out/candidate/ 中的候选包
 just integration                     # 授权机器：真实小项目、冷启动、编辑与恢复
 just integration-online              # 空缓存、依赖修复、多项目卸载
 ./cross-check --package              # 只为本机实际链接的目标生成预览包
 ```
 
-`./cross-check --fetch-std` 可选；仅从已安装 rustup 工具链清单指定的 Rust 官方地址获取缺失标准库，验证 SHA-256 后提取到 `.work/rust-std/<版本>/`。不安装系统目标。本机预览包位于 `.work/packages/<版本>/`，校验清单只包含本次成功打包的目标。正式验收以 GitHub 原生矩阵、完整清单和授权机器实测为准。
+`./cross-check --fetch-std` 可选；仅从已安装 rustup 工具链清单指定的 Rust 官方地址获取缺失标准库，验证 SHA-256 后提取到 `.work/rust-std/<版本>/`。不安装系统目标。交叉检查报告为 `out/cross-check.json`。本机预览包位于 `out/preview/<Rust 版本>/`，校验清单只包含本次成功打包的目标。正式验收以 GitHub 原生矩阵、完整清单和授权机器实测为准。

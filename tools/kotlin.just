@@ -2,7 +2,7 @@
 set unstable
 set lists
 
-[cache(inputs=split(`python3 -B -m tools.kotlin --inputs`, "\n"), outputs=['.work/ijctl-daemon.jar', '.work/ijctl-daemon.lock'])]
+[cache(inputs=split(`python3 -B -m tools.kotlin --inputs`, "\n"), outputs=['out/daemon/ijctl-daemon.jar', 'out/daemon/ijctl-daemon.lock'])]
 [script]
 daemon:
     python3 -B -m tools.kotlin

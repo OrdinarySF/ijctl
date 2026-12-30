@@ -55,7 +55,7 @@ fn executable() -> Result<PathBuf> {
 fn managed_dir(path: &Path) -> Result<()> {
     lifecycle::private(path)?;
     if path.canonicalize()? != path
-        || present(&path.join("pom.xml"))?
+        || super::project::marker(path)?.is_some()
         || present(&path.join(".git"))?
     {
         return Err(format!(

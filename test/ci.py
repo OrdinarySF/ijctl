@@ -4,7 +4,8 @@ import os
 from pathlib import Path
 import tempfile
 
-from tools.client import Compiler, MAC_ARM, ROOT, TARGETS
+from tools import WORK
+from tools.client import Compiler, MAC_ARM, TARGETS
 from tools.delivery import executable, package, smoke_test
 
 
@@ -17,9 +18,8 @@ def main():
     if target not in (rust.host, rust.host.replace("-linux-gnu", "-linux-musl")):
         parser.error(f"Expected a native runner for {target}, got {rust.host}")
 
-    parent = ROOT / ".work"
-    parent.mkdir(mode=0o700, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=parent, prefix="ci-") as tmp:
+    WORK.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=WORK, prefix="ci-") as tmp:
         work = Path(tmp)
         # Keep local project paths and setup preferences out of the test subprocesses.
         for key in list(os.environ):

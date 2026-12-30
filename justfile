@@ -2,7 +2,15 @@
 default:
     @just --list
 
-# Standalone development binary, never a release candidate.
+# Keep Cargo's local intermediates out of the source and artifact directories.
+export CARGO_TARGET_DIR := env("CARGO_TARGET_DIR", justfile_directory() / ".work/target")
+
+python := if os() == "windows" { "python" } else { "python3" }
+
+_work:
+    @mkdir -p -m 700 .work
+
+# Standalone development binary: out/debug/ijctl.
 build:
     @./build --dev
 
@@ -14,11 +22,11 @@ build-cached:
 daemon:
     @./build --jar-only
 
-# Build only the Rust client, without Kotlin or a local engine.
+# Thin client only: out/client/debug/ijctl.
 cli:
-    cargo build --manifest-path cli/Cargo.toml --locked --offline
+    {{ python }} -B -m tools.client
 
-# Verify, test and package the macOS ARM64 standalone executable.
+# Verify out/release/ijctl and package it in out/candidate/.
 release:
     @./build --standalone
 
@@ -30,26 +38,30 @@ fmt:
 fmt-check:
     cargo fmt --manifest-path cli/Cargo.toml --check
 
-lint:
+lint: _work
     cargo clippy --manifest-path cli/Cargo.toml --locked --offline --all-targets -- -D warnings
 
-test:
+test: _work
     cargo test --manifest-path cli/Cargo.toml --locked --offline --release --all-targets
-    python3 -B -m unittest discover -s test
+    {{ python }} -B -m unittest discover -s test
 
 check: fmt-check lint test
 
 # Local equivalent of the test workflow on this host; never produce release artifacts.
 ci: fmt-check
-    python3 -B -m unittest discover -s test
-    python3 -B -m test.ci
+    {{ python }} -B -m unittest discover -s test
+    {{ python }} -B -m test.ci
 
 cross-check:
     @./cross-check
 
-# Both integration suites require a licensed engine and Maven Central access.
+# Integration suites require a licensed engine and network access.
 integration: release
-    python3 -B -m test.standalone
+    {{ python }} -B -m test.standalone
 
 integration-online: release
-    python3 -B -m test.standalone --online
+    {{ python }} -B -m test.standalone --online
+
+# Native Gradle, Maven and JPS imports, Java/Kotlin calls (uses JDK 17).
+integration-jvm: release
+    {{ python }} -B -m test.jvm

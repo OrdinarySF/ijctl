@@ -21,6 +21,7 @@ const JAR: &[u8] = include_bytes!(env!("IJCTL_DAEMON_JAR"));
 mod engine;
 mod login;
 mod maven;
+mod project;
 mod setup;
 pub mod uninstall;
 use setup::Setup;
@@ -79,21 +80,6 @@ fn directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn project_at(start: &Path) -> Option<PathBuf> {
-    let mut root = None;
-    for dir in start.ancestors() {
-        if dir.join("pom.xml").is_file() {
-            root = Some(dir.to_owned());
-        } else if root.is_some() {
-            break;
-        }
-        if dir.join(".git").exists() {
-            break;
-        }
-    }
-    root
-}
-
 fn state_dir() -> Result<(PathBuf, PathBuf)> {
     let home = setting("HOME")?.ok_or("Missing HOME")?.canonicalize()?;
     let state = setting("IJCTL_HOME")?.unwrap_or_else(|| home.join(".ijctl"));
@@ -121,28 +107,23 @@ fn state_lock(state: &Path, exclusive: bool) -> Result<File> {
 pub fn workspace(create: bool) -> Result<Option<PathBuf>> {
     let project = match setting("IJCTL_PROJECT")? {
         Some(p) => Some(p),
-        None => project_at(&env::current_dir()?),
+        None => project::discover(&env::current_dir()?)?,
     };
     let Some(project) = project else {
         if !create {
             return Ok(None);
         }
         return Err(
-            "No pom.xml found. Run inside a Maven project or set IJCTL_PROJECT to its root".into(),
+            "No pom.xml, Gradle build or .idea/modules.xml found. Set IJCTL_PROJECT to the project root".into(),
         );
     };
     let project = project.canonicalize()?;
-    if create
-        && !project
-            .join("pom.xml")
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_file())
-    {
-        return Err("Expected an unlinked pom.xml in IJCTL_PROJECT".into());
+    if create {
+        project::entry(&project)?;
     }
     let (home, state) = state_dir()?;
     if state.starts_with(&project) || project.starts_with(&state) {
-        return Err("IJCTL_HOME and the Maven checkout must be separate directories".into());
+        return Err("IJCTL_HOME and the checkout must be separate directories".into());
     }
     let projects = state.join("projects");
     let work = projects.join(sha(project.as_os_str().as_encoded_bytes()));
@@ -319,9 +300,7 @@ pub fn bootstrap(human: bool, lock: &File) -> Result<Config> {
     }
     prepare(i, &cfg, lock, setup.fetch_tools)?;
     if human {
-        eprintln!(
-            "ijctl: opening the IntelliJ index (online Maven import may take several minutes)…"
-        );
+        eprintln!("ijctl: opening the IntelliJ index (online import may take several minutes)…");
     }
     Ok(cfg)
 }
@@ -336,7 +315,13 @@ fn config(i: &Installation, setup: &mut Setup) -> Result<Config> {
         &i.project,
     )?;
     let sdk = project_sdk(i, &jdk)?;
-    let maven = maven::locate(i)?;
+    let entry = project::entry(&i.project)?;
+    let tool = match entry {
+        project::MAVEN => "maven",
+        project::JPS => "jps",
+        _ => "gradle",
+    };
+    let maven = (tool == "maven").then(|| maven::locate(i)).transpose()?;
     let version = fs::read_to_string(jdk.join("release"))?;
     if !version
         .lines()
@@ -365,26 +350,37 @@ fn config(i: &Installation, setup: &mut Setup) -> Result<Config> {
         serde_json::to_string(&text(&vendor)?)?,
         serde_json::to_string(&text(&vendor.join("IntelliJServer"))?)?,
     );
-    // File permissions only. Maven resolves its own settings and local repository.
-    let m2 = i.home.join(".m2");
-    if i.project.starts_with(&m2) || m2.starts_with(&i.project) {
-        return Err("The Maven checkout must be separate from ~/.m2".into());
-    }
-    let allowed = [&work, &runtime, &bundle, &jdk, &sdk, &maven, &m2]
-        .into_iter()
-        .map(|p| subpath(p))
-        .collect::<Result<Vec<_>>>()?
-        .join(" ");
-    let policy = format!(
-        "{base}(allow file-write-create (literal {}))(allow file-write* {})\
-        (deny file-read-data {} {})(allow file-read-data {allowed})\
-        (allow file-read-data (require-all {} (regex #\"/src/(main|test)/java/.*[.]java$\")))",
-        serde_json::to_string(&text(&m2)?)?,
-        subpath(&m2.join("repository"))?,
+    let mut allowed = vec![&work, &runtime, &bundle, &jdk, &sdk];
+    let source_roots = if tool == "jps" {
+        "/(src|test)/"
+    } else {
+        "/src/(main|test)/(java|kotlin)/"
+    };
+    let mut policy = format!(
+        "{base}(deny file-read-data {} {})(allow file-read-data (require-all {} \
+         (regex #\"{source_roots}.*[.](java|kt)$\")))",
         subpath(&i.home)?,
         subpath(&i.project)?,
         subpath(&i.project)?
     );
+    let m2 = i.home.join(".m2");
+    if let Some(dir) = &maven {
+        if i.project.starts_with(&m2) || m2.starts_with(&i.project) {
+            return Err("The Maven checkout must be separate from ~/.m2".into());
+        }
+        allowed.extend([dir, &m2]);
+        policy.push_str(&format!(
+            "(allow file-write-create (literal {}))(allow file-write* {})",
+            serde_json::to_string(&text(&m2)?)?,
+            subpath(&m2.join("repository"))?
+        ));
+    }
+    let allowed = allowed
+        .into_iter()
+        .map(|p| subpath(p))
+        .collect::<Result<Vec<_>>>()?
+        .join(" ");
+    policy.push_str(&format!("(allow file-read-data {allowed})"));
     let info: serde_json::Value =
         serde_json::from_slice(&fs::read(bundle.join("product-info.json"))?)?;
     let launch: Launch = serde_json::from_value(info["launch"][0].clone())?;
@@ -407,13 +403,15 @@ fn config(i: &Installation, setup: &mut Setup) -> Result<Config> {
         format!("-Didea.system.path={w}/system"),
         format!("-Didea.log.path={w}/log"),
         format!("-Didea.config.path={w}/config"),
+        // Use the Server's Kotlin plugin layout, not IDEA's separate kotlinc installation.
+        "-Dkotlin.plugin.layout=LSP".into(),
         "-Djava.awt.headless=true".into(),
         format!("-Djava.library.path={b}/lib/rocksdbjni"),
         "-Xmx2600m".into(),
         "-cp".into(),
         cp,
     ]);
-    let vars = HashMap::from([
+    let mut vars = HashMap::from([
         ("HOME".into(), text(&i.home)?),
         ("TMPDIR".into(), format!("{w}/tmp")),
         // The Server's import worker is a separate JVM; on macOS it ignores TMPDIR.
@@ -423,18 +421,23 @@ fn config(i: &Installation, setup: &mut Setup) -> Result<Config> {
         ),
         ("LANG".into(), "en_US.UTF-8".into()),
         ("JAVA_HOME".into(), text(&sdk)?),
-        ("MAVEN_HOME".into(), text(&maven)?),
-        ("M2_HOME".into(), text(&maven)?),
-        (
-            "PATH".into(),
-            format!(
-                "{}/bin:{}/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-                text(&maven)?,
-                text(&sdk)?
-            ),
-        ),
         ("IJCTL_SOURCE_ROOT".into(), text(&i.project)?),
+        ("IJCTL_BUILD_FILE".into(), entry.to_owned()),
+        ("IJCTL_BUILD_TOOL".into(), tool.to_owned()),
     ]);
+    let mut path = format!("{}/bin:/usr/bin:/bin:/usr/sbin:/sbin", text(&sdk)?);
+    if let Some(dir) = maven {
+        let dir = text(&dir)?;
+        path = format!("{dir}/bin:{path}");
+        vars.insert("MAVEN_HOME".into(), dir.clone());
+        vars.insert("M2_HOME".into(), dir);
+    } else if tool == "gradle" {
+        // Never connect a build script to the user's unsandboxed Gradle daemon.
+        let cache = work.join("gradle");
+        directory(&cache)?;
+        vars.insert("GRADLE_USER_HOME".into(), text(&cache)?);
+    }
+    vars.insert("PATH".into(), path);
     Ok(Config {
         work,
         bundle,
@@ -445,19 +448,20 @@ fn config(i: &Installation, setup: &mut Setup) -> Result<Config> {
 }
 
 fn prepare(i: &Installation, cfg: &Config, lock: &File, fetch_tools: bool) -> Result<()> {
-    {
+    if let Some(maven) = cfg.env.get("MAVEN_HOME") {
         let lock = crate::lifecycle::lock_file(i.state.join("runtime/tools.lock"))?;
         lock.lock()?;
-        maven::prepare(i, Path::new(&cfg.env["MAVEN_HOME"]), fetch_tools)?;
+        maven::prepare(i, Path::new(maven), fetch_tools)?;
     }
     let mut command = cfg.command.clone();
-    // Only the snapshot helper gets access to the checkout's POMs.
+    // Only the snapshot helper may inspect build files in the original checkout.
     command[2].push_str(&format!("(allow file-read-data {})", subpath(&i.project)?));
     let key = format!(
-        "{}:{ENGINE}:{}:{}:{}:{}",
+        "{}:{ENGINE}:{}:{}:{}:{}:{}",
         sha(JAR),
         cfg.env["JAVA_HOME"],
-        cfg.env["MAVEN_HOME"],
+        cfg.env["IJCTL_BUILD_FILE"],
+        cfg.env.get("MAVEN_HOME").map_or("", String::as_str),
         cfg.env["HOME"],
         command[3]
     );
@@ -475,7 +479,7 @@ fn prepare(i: &Installation, cfg: &Config, lock: &File, fetch_tools: bool) -> Re
         .status()?;
     if !status.success() {
         return Err(format!(
-            "Maven snapshot failed. Check the POM and source links; see {}",
+            "Project snapshot failed. Check build files and source links; see {}",
             log.display()
         )
         .into());

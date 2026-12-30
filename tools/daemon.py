@@ -9,9 +9,10 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
+from . import OUT, ROOT
+
 LOCK = ROOT / 'tools/daemon.lock'
-JAR = ROOT / '.work/ijctl-daemon.jar'
+JAR = OUT / 'daemon/ijctl-daemon.jar'
 ENGINE = 'ILS-271.4960.0'
 MARKER = 'META-INF/ijctl-engine'
 
@@ -36,6 +37,7 @@ def bundle(classes):
         files[path.name] = path.read_bytes()
     if not {'SnapshotKt.class', 'ServerKt.class', 'IndexKt.class', 'Analysis.class'} <= files.keys():
         raise ValueError('Incomplete Kotlin build')
+    JAR.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=JAR.parent) as tmp:
         path = Path(tmp) / JAR.name
         with zipfile.ZipFile(path, 'w') as z:
@@ -90,7 +92,7 @@ def fetch():
     with urllib.request.build_opener(NoRedirect).open(url, timeout=60) as response:
         data = response.read(meta['size'] + 1)
     verify(data)
-    JAR.parent.mkdir(mode=0o700, exist_ok=True)
+    JAR.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with JAR.open('xb') as f:
         f.write(data)
 

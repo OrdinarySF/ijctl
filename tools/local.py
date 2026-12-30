@@ -7,8 +7,8 @@ import os
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-WORK = ROOT / ".work"
+from . import ROOT, WORK
+
 os.umask(0o077)
 
 
@@ -41,11 +41,12 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def save(name, data):
-    with tempfile.NamedTemporaryFile("w", dir=WORK, delete=False) as out:
+def save(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as out:
         json.dump(data, out, indent=2, ensure_ascii=False)
         out.write("\n")
-    Path(out.name).replace(WORK / name)
+    Path(out.name).replace(path)
 
 
 @contextlib.contextmanager

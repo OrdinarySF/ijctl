@@ -1,5 +1,13 @@
 # 变更记录
 
+## 未发布
+
+- 构建产物统一放在 `out/` 下，独立分析版和薄客户端分目录存放。`just release` 生成 `out/release/ijctl`，不再写入仓库根目录。
+- 源码版通过 IntelliJ Server 导入 Gradle JVM 项目，支持 Groovy / Kotlin DSL、子项目和独立的 Gradle 缓存，不再要求 Gradle 项目提供 POM 或 Maven。
+- 新增 IntelliJ IDEA（JPS）项目导入，按 `.idea/modules.xml` 和 `.iml` 中声明的模块及源码目录建立快照。
+- Maven、Gradle 和 JPS 项目均可查询 Java、Kotlin 及双向调用。支持 Kotlin JVM 文件类、重载和 `.kt` 源码同步；测试调用和方法引用不计入生产调用。
+- 修复源码变化后首次查询可能仍读取旧 PSI 的问题。索引恢复按实际插件配置和数据库版本检查。
+
 ## [0.0.1](https://github.com/OrdinarySF/ijctl/releases/tag/v0.0.1) — 2026-12-30
 
 首个公开版本，面向在 macOS Apple Silicon 上使用 Maven 的 Java 开发者。

@@ -112,9 +112,9 @@ impl Setup {
             });
         }
         if self.fetch_tools {
-            prompt.push_str("\nAfter license verification, ijctl downloads Apache Maven 3.9.16 from Maven Central if needed.");
+            prompt.push_str("\nFor Maven builds, ijctl downloads Apache Maven 3.9.16 from Maven Central if needed.");
         }
-        prompt.push_str("\nMaven uses your settings and local repository and may fetch dependencies. Only use trusted projects.");
+        prompt.push_str("\nBuilds can run code and download dependencies. Maven uses your settings and local repository. Gradle may download its distribution. Only use trusted projects.");
         if !confirm(&prompt)? {
             return Err("Setup cancelled.".into());
         }

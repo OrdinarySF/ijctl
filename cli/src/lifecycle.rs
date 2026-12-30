@@ -245,7 +245,7 @@ mod launch {
         loop {
             if let Some(code) = child.try_wait()? {
                 return Err(format!(
-                    "Daemon exited ({code}). Check Maven repositories and dependencies; see {}",
+                    "Daemon exited ({code}). Check project import, repositories and dependencies; see {}",
                     cfg.work.join("daemon.log").display()
                 )
                 .into());

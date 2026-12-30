@@ -10,11 +10,11 @@ const USAGE: &str = concat!(
     env!("CARGO_PKG_NAME"),
     " ",
     env!("CARGO_PKG_VERSION"),
-    " — local IntelliJ Java analysis
-Usage: ijctl [--json] start | status | stop | refs SYMBOL | refresh JAVA_PATH
+    " — local IntelliJ Java and Kotlin analysis
+Usage: ijctl [--json] start | status | stop | refs SYMBOL | refresh SOURCE_PATH
   ijctl refs 'UserApi#validateUser(Long)'
   ijctl --json refs 'com.example.UserService#getUser(java.lang.Long)'
-Paths are relative to the Maven project root."
+Paths are relative to the project root. Kotlin symbols use JVM signatures."
 );
 
 fn run(args: &[String], json: bool) -> Result<u8> {
@@ -22,16 +22,17 @@ fn run(args: &[String], json: bool) -> Result<u8> {
         [] | [_] if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") => {
             println!("{USAGE}");
             #[cfg(feature = "standalone")]
-            println!("{}\n\nAuto-detects the Maven root (IJCTL_PROJECT). Requires licensed IntelliJ Server ILS-271.4960.0 (IJCTL_SERVER_HOME).
+            println!("{}\n\nAuto-detects Maven, Gradle and IntelliJ JPS roots (IJCTL_PROJECT). Requires licensed IntelliJ Server ILS-271.4960.0 (IJCTL_SERVER_HOME).
 If missing, ijctl asks before downloading from JetBrains (download implies agreement):
 https://www.jetbrains.com/legal/docs/toolbox/user/2.0/
 After accepting the terms, use IJCTL_FETCH_ENGINE=ILS-271.4960.0 for unattended download.
-If Maven is missing, ijctl can install Apache Maven 3.9.16 from Maven Central.
+For Maven projects, ijctl can install Apache Maven 3.9.16 from Maven Central.
 IJCTL_FETCH_ENGINE=0 or IJCTL_FETCH_IMPORTER=0 disables the respective setup download only.
 Interactive setup offers JetBrains sign-in if needed (browser locally, code over SSH).
 IJCTL_LOGIN=auto|browser|code|off. No prompts or sign-in with --json, CI or redirected I/O.
 Private state: IJCTL_HOME or ~/.ijctl.
-Maven imports are online, including with --json. Only analyze trusted projects.
+Online imports can run build code, including with --json. Only analyze trusted projects.
+Gradle uses a private cache and may download a distribution and dependencies.
 Maven uses its own settings and local repository (normally ~/.m2/repository).
 New IntelliJ Server installations go to ~/Applications/intellij-server-2027.1.", standalone::uninstall::USAGE);
             #[cfg(not(feature = "standalone"))]
@@ -128,7 +129,7 @@ New IntelliJ Server installations go to ~/Applications/intellij-server-2027.1.",
         println!("stopped pid={}", reply.pid)
     } else {
         println!(
-            "{} snapshot: pid={} {} modules={} java={} tests={}",
+            "{} snapshot: pid={} {} modules={} sources={} tests={}",
             reply.project, reply.pid, reply.transport, reply.modules, reply.sources, reply.tests
         )
     }

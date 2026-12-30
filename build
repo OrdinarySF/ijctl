@@ -1,39 +1,20 @@
 #!/usr/bin/env python3
 """Offline local builds. Run just --list for development tasks."""
 import argparse
-import os
 import platform
-import shutil
 import subprocess
 import sys
-import tempfile
 
 sys.dont_write_bytecode = True
-from tools.client import Compiler, MAC_ARM, NAME
+from tools import OUT, WORK
+from tools.client import Compiler, MAC_ARM, NAME, STANDALONE_RELEASE, build_client, publish
 from tools.daemon import JAR, locked
-from tools.local import ROOT, WORK, exclusive, require
-
-
-def publish(binary, destination):
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=WORK) as tmp:
-        copy = shutil.copy2(binary, tmp)
-        os.replace(copy, destination)
-    print("Built", destination)
-
-
-def client():
-    target = WORK / "target"
-    env = dict(os.environ, CARGO_TARGET_DIR=str(target))
-    for action in ("build", "test"):
-        subprocess.run(["cargo", action, "--locked", "--offline", "--release",
-                        "--manifest-path", ROOT / "cli/Cargo.toml"], check=True, cwd=ROOT, env=env)
-    publish(target / "release" / NAME, ROOT / NAME)
+from tools.local import exclusive, require
 
 
 def standalone(args):
     from tools import kotlin
-    from tools.delivery import OUT, native
+    from tools.delivery import native
 
     require(sys.platform == "darwin" and platform.machine() == "arm64", "Standalone requires macOS arm64")
     if args.jar_only:
@@ -50,23 +31,22 @@ def standalone(args):
     locked()  # Reject unreviewed source changes before touching the release outputs.
     kotlin.prepare()
     binary = native(MAC_ARM, target_dir=target)
-    for folder in (OUT, ROOT):
-        publish(binary, folder / NAME)
+    publish(binary, STANDALONE_RELEASE)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--cli-only", action="store_true", help="replace ./ijctl with the thin client")
+    mode.add_argument("--cli-only", action="store_true", help="test and build out/client/release/ijctl")
     mode.add_argument("--jar-only", action="store_true", help="force a new daemon build for review")
     mode.add_argument("--dev", action="store_true", help="build out/debug/ijctl without changing release files")
     mode.add_argument("--dev-cached", action="store_true", help="development build with just's optional cache")
-    mode.add_argument("--standalone", action="store_true", help="verify and package the standalone CLI (default)")
+    mode.add_argument("--standalone", action="store_true", help="verify and package out/release/ijctl (default)")
     args = parser.parse_args()
     try:
         with exclusive():
             if args.cli_only:
-                client()
+                build_client(release=True)
             else:
                 standalone(args)
     except (ValueError, OSError) as error:

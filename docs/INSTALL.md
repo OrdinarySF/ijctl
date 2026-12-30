@@ -2,6 +2,8 @@
 
 先用 `uname -m` 确认处理器架构。**只有 macOS ARM64 包可独立分析项目**，其余为[薄客户端](#其他平台仅客户端)。GitHub 的平台归档只含一个可执行文件。[项目许可证](../LICENSE)和[第三方声明](../THIRD_PARTY_NOTICES.md)在 GitHub Release 中单独提供，也包含在 npm 包中。请核对来源和校验值；SHA-256 摘要不是发行签名。
 
+**版本范围**：下面的 GitHub 和 npm 安装命令提供 v0.0.1，只支持 Maven 项目中的 Java 调用。Gradle、IntelliJ IDEA（JPS）和 Kotlin 支持尚未发布。要使用这些功能，按[开发说明](DEVELOPMENT.md)执行 `just build`，使用 `out/debug/ijctl` 的绝对路径替代下文的 `ijctl`。切换二进制前先用旧程序执行 `ijctl stop`，避免连到仍在运行的旧服务。
+
 ## 从旧版 `ij` 切换
 
 新命令为 `ijctl`，默认状态目录为 `~/.ijctl`，配置变量以 `IJCTL_` 开头。旧版的 `IJ_*` 配置不会自动生效，旧的 `~/.ij` 不会被搬迁或删除。请先在各项目中用原来的 `ij stop` 停止旧服务，再安装新版并按需更新脚本。不要让两版共用同一状态目录。
@@ -48,7 +50,7 @@ tar -xzf ijctl-0.0.1-aarch64-apple-darwin.tar.gz &&
 
 `export` 只影响当前终端。若需要长期使用，请自行将安装目录加入 PATH。预编译版不需要 just、Rust、Python、Gradle 或 Kotlin 编译器，也不需要手动启动 Daemon。
 
-进入你有权分析的**可信** Maven 项目，在交互终端中运行：
+进入你有权分析的**可信** Maven 项目（源码版也支持 Gradle JVM 和 IntelliJ IDEA 项目），在交互终端中运行：
 
 ```sh
 cd /path/to/project
@@ -68,9 +70,11 @@ ijctl stop
    - **本机终端**：浏览器打开 JetBrains 登录页，选择具有有效授权的账号。无浏览器时可改用 `IJCTL_LOGIN=code ijctl start`。
    - **SSH**：用带终端的连接（如 `ssh -t 主机名`）。在自己电脑的浏览器中打开官方终端显示的网址，完成登录后，**只在 JetBrains 官方终端提示处粘贴授权码**。不要把验证码、登录链接或密钥发给其他人。
    - 登录超时设为 5 分钟。用户直接与官方程序交互，`ijctl` 不接收或记录授权码，不代为接受协议、启动试用或复制凭据。许可由 JetBrains 管理。登录完成后再次检查许可，只有明确返回 `License: licensed` 才继续。取消、超时或仍无许可时退出，可重新执行原命令；不会重复下载已安装的引擎。
-4. 许可通过后，本机缺少 Maven 时自动安装 Maven，导入插件相关制品由 Maven 自行解析。随后自动制作快照、导入或恢复索引、执行原请求。首次导入可能需要几分钟。其他启动问题请检查错误消息中的日志路径。
+4. 许可通过后，按项目类型准备环境、制作快照、导入或恢复索引、执行原请求。只有 Maven 项目会查找或按需安装 Maven。首次导入可能需要几分钟。其他启动问题请检查错误消息中的日志路径。
 
 **导入默认联网。** Maven 可以访问 Central 及项目声明的仓库，按需解析父 POM、BOM、插件和依赖，也会尝试获取源码及 Javadoc。仓库可能看到依赖坐标，Maven 扩展可能执行代码，请只分析可信项目。程序不运行项目的 `mvnw`。Maven 会读取自己的设置（包括用户 `~/.m2/settings.xml`）；导入过程可以使用其中的镜像和私服配置。请勿分享 Maven 设置、凭据或原始导入日志。
+
+**Gradle（源码版）**：IntelliJ Server 通过 Gradle Tooling API 导入，可能下载并运行 Wrapper 属性指定的发行包，未指定版本时由导入器选择。**构建脚本会执行代码**，请核对下载来源、校验值和构建逻辑。ijctl 不执行项目的 `gradlew` 或 Wrapper JAR。请为项目选择与 Gradle 版本兼容的 JDK，例如通过 `JAVA_HOME` 指定 JDK 17。
 
 ### 脚本与自动下载
 
@@ -83,7 +87,7 @@ ijctl stop
 
 `IJCTL_LOGIN=auto|browser|code|off` 选择登录方式。默认自动识别本机或 SSH，`off` 禁用交互登录。两个下载选项均为 `0` 且未指定 `IJCTL_LOGIN` 时也不启动登录。该变量不能跳过许可检查或用户确认。
 
-**禁用安装下载不等于离线模式**。即使两个选项均为 `0`，IntelliJ Server 和 Maven 也可联网，包括 `--json` 调用。可手动安装可信的原版引擎并设置 `IJCTL_SERVER_HOME`，指定路径有误时会直接报错，不另行下载。
+**禁用安装下载不等于离线模式**。即使两个选项均为 `0`，IntelliJ Server 和构建工具也可联网，包括 `--json` 调用。`IJCTL_FETCH_IMPORTER=0` 不阻止 Gradle 下载发行包、插件或依赖。可手动安装可信的原版引擎并设置 `IJCTL_SERVER_HOME`，指定路径有误时会直接报错，不另行下载。
 
 ### 自动发现与覆盖
 
@@ -91,7 +95,7 @@ ijctl stop
 
 | 变量 | 未设置时 |
 |---|---|
-| `IJCTL_PROJECT` | 从当前目录向上查找 Maven 根；连续父级含 POM 时优先最外层，遇到 Git 边界停止。可显式选择子工程 |
+| `IJCTL_PROJECT` | 向上查找根目录，遇到 Git 边界停止。Maven 选连续父 POM 的最外层；源码版也查找最近的 Gradle settings 文件，没有时选最近的 build 文件。同目录有多种标记时，按 Maven、Gradle、`.idea/modules.xml` 的顺序选择。可显式选择根目录 |
 | `IJCTL_HOME` | `~/.ijctl`，必须为当前用户私有目录（0700），不可放在被分析的项目内 |
 | `IJCTL_SERVER_HOME` | 先检查 `~/Library/{Application Support,Caches}/JetBrains/IntelliJServer/` 下与版本匹配的发行目录，再查找 `~/Applications` 和 `/Applications` 下的 `intellij-server-2027.1`、`IntelliJ Server.app/Contents`，PATH 中的 `intellij-server`，最后检查当前状态目录下的 `engines/ILS-271.4960.0` |
 | `IJCTL_JDK_25` | IntelliJ Server 的 `jbr/Contents/Home` |
@@ -103,13 +107,17 @@ ijctl stop
 - 没有本机 Maven 时，安装器从 Maven Central 下载 Apache Maven 3.9.16 并校验 SHA-256。除此以外，所有 Maven 制品都由 Maven 自行解析，不预下载固定的导入插件依赖清单。
 - 使用 [Maven 默认设置](https://maven.apache.org/settings.html)。ijctl 不改变用户主目录，不传入本地仓库参数。修改项目依赖或 Maven 配置前，建议先执行 `ijctl stop`。
 - 插件和依赖通常写入 `~/.m2/repository/`。请注意沙箱只允许写入此仓库和项目运行目录；如 Maven 设置将本地仓库改到其他位置，仍可能被系统拒绝。不会静默切换到备用仓库。
-- 编译 ijctl 不需要 Gradle 缓存。分析项目时也不会把 Gradle 缓存转换为 Maven 仓库；目前不支持导入 Gradle 项目。
+- 源码版为每个 Gradle 项目设置独立的 `GRADLE_USER_HOME`（`$IJCTL_HOME/projects/<id>/gradle/`），不连接用户已有的 Gradle Daemon，不把 `~/.gradle` 转为 Maven 仓库。不同项目可能各自下载一份 Gradle 和依赖。编译 ijctl 本身不需要 Gradle。
 
 ### 索引与变化
 
-- 支持常规 Maven 单模块及多模块 Java 项目。读取根和子模块 POM 的直接 `<modules>`、唯一字面量 `artifactId`、`src/main/java` 和 `src/test/java`。不支持 Gradle、动态 Profile 选模块、外部或链接模块、自定义源码根及生成代码。分析结果是源码中的直接方法调用，不是所有运行时派发目标。
+- Maven 单模块及多模块项目：读取根和子模块 POM 的直接 `<modules>`、唯一字面量 `artifactId`。不解析动态 Profile 选模块。v0.0.1 只查询 `src/main/java` 和 `src/test/java` 中的 Java 文件。
+- Gradle JVM 项目（源码版）：支持 Groovy DSL 和 Kotlin DSL，入口为 `build.gradle`、`build.gradle.kts`、`settings.gradle` 或 `settings.gradle.kts`。导入器决定子项目和依赖关系。快照包含构建脚本、`gradle/wrapper/gradle-wrapper.properties`、`gradle/libs.versions.toml`、`gradle.lockfile` 和 `gradle/verification-metadata.xml`，不复制 `gradle.properties`、用户设置、资源目录或构建输出。需要额外文件的构建可能无法导入。
+- IntelliJ IDEA / JPS（源码版）：通过 `.idea/modules.xml` 定位项目内的 `.iml` 文件，继承项目 SDK 的模块需在 `.idea/misc.xml` 中配置 JDK。支持 `$PROJECT_DIR$/` 下的模块文件和 `file://$MODULE_DIR$/` 下声明的 `src/`、`test/` 源码目录，测试分类由 JPS 模型决定。不复制 `workspace.xml`、数据源、运行配置或独立的 IDE 库配置。未配置的外部库不会自动补齐。
+- 对于 Maven 和 Gradle，源码版索引 `src/main/{java,kotlin}` 和 `src/test/{java,kotlin}` 下的 `.java` 和 `.kt` 文件，要求导入后的 IntelliJ 模型识别这些源码根及测试分类。分析结果是生产代码中的直接方法调用，不包含方法引用或全部运行时派发目标。Kotlin 顶层函数按 JVM 文件类查询，如 `ijctl refs 'CallsKt#invokeIt()'`。构建脚本不是查询目标。
+- 不支持外部或链接模块、其他自定义源码布局、生成代码、Bazel、Android 或 Kotlin Multiplatform。
 - 每个规范项目路径有独立的 `$IJCTL_HOME/projects/<id>/`，包含源码副本、索引和日志，不复制 Maven 仓库。索引记录实际绑定的依赖 JAR；无关项目新增制品不会触发重建。已绑定 JAR 丢失、大小或修改时间变化、上次异常退出时，可能需要重建当前项目的私有索引。不要共享这些目录。编译好的自研 Daemon 按内容摘要释放到 `$IJCTL_HOME/runtime/`。
-- 下次 `refs` 会检查已知 Java 文件的修改时间并同步变化。也可执行 `ijctl refresh 'module/src/main/java/pkg/Example.java'` 主动同步。索引更新异步。新增、删除、重命名文件或变更 POM、依赖、SDK 后，请在项目中 `ijctl stop` 再查询。正常关闭且输入未变时恢复索引。
+- 下次 `refs` 会检查已知源码文件的修改时间并同步变化。也可执行 `ijctl refresh 'module/src/main/java/pkg/Example.java'` 主动同步。源码版还支持 `ijctl refresh 'src/main/kotlin/demo/Calls.kt'`，并等待 PSI 反映变更。新增、删除、重命名文件或变更构建配置、依赖、SDK 后，请在项目中 `ijctl stop` 再查询。正常关闭且输入未变时恢复索引。
 - `ijctl status` 不唤醒 JVM。`IJCTL_TRANSPORT=uds|tcp` 与 `IJCTL_IDLE_SECONDS=900` 只影响新启动的进程。
 
 ### 卸载单文件版
@@ -124,7 +132,7 @@ ijctl --json uninstall --yes   # 非交互卸载，替代上一条命令
 
 - 范围是当前 `${IJCTL_HOME:-~/.ijctl}` 下的**所有项目**，不是当前目录的项目。用过自定义 `IJCTL_HOME` 时请设置相同的值。共用该目录的其他 `ijctl` 副本也会失去这些索引，但不会删除其他程序副本。
 - 使用正常的认证协议请求停止，等待索引刷盘并释放锁。启动、查询或关闭仍在进行、无法确认目录归属或无法安全停止时会报错；等命令结束后重试，不强杀进程。
-- 删除已识别的项目状态目录（含快照、索引和日志）、自研 Daemon JAR、私有下载的 Maven 及管理锁，再移除当前可执行文件。只删除已清空的父目录。不递归删除整个 `IJCTL_HOME`，不清理其他安装目录、旧版引擎或未识别的缓存。
+- 删除已识别的项目状态目录（含快照、索引、日志及源码版的私有 Gradle 缓存）、自研 Daemon JAR、私有下载的 Maven 及管理锁，再移除当前可执行文件。只删除已清空的父目录。不递归删除整个 `IJCTL_HOME`，不清理其他安装目录、旧版引擎或未识别的缓存。
 - 不改原项目、IntelliJ Server、JetBrains 许可、系统 Maven、`~/.m2`、`~/.gradle` 或 shell 配置。通过链接或包管理器安装的副本请用原安装方式移除。
 - `--json`、CI 或非交互终端必须显式加 `--yes` 才能实际卸载；`--dry-run` 和 `--yes` 互斥。此命令仅适用于单文件分析版。
 

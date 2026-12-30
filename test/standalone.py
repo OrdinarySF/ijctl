@@ -10,8 +10,9 @@ import tempfile
 import time
 from xml.sax.saxutils import escape
 
+from tools.client import STANDALONE_RELEASE
 from tools.daemon import verify, verify_embedded
-from tools.local import ROOT, WORK, configured, require, sha
+from tools.local import WORK, configured, require, sha
 
 
 JCOMMANDER = "com/beust/jcommander/1.82/jcommander-1.82"
@@ -39,7 +40,7 @@ def check(folder, online=False):
     install = folder / "bin"
     install.mkdir()
     binary = install / "ijctl"
-    shutil.copy2(ROOT / "out/ijctl", binary)
+    shutil.copy2(STANDALONE_RELEASE, binary)
     verify_embedded(binary.read_bytes())
     project = folder / "sample"
     state = folder / "state"
@@ -113,7 +114,7 @@ def check(folder, online=False):
             require((maven / "bin/mvn").is_file() and sha(jar) == JAR_SHA, "Cold Maven download failed")
             for suffix in (".pom", "-sources.jar", "-javadoc.jar"):
                 require((cache / (JCOMMANDER + suffix)).is_file(), "Missing " + suffix)
-            identity = runtime / "index/rocks/v196/IDENTITY"
+            identity, = (runtime / "index/rocks").glob("v*/IDENTITY")
             original_index = identity.read_bytes()
             before = jar.stat().st_mtime_ns
             method = "Sample#use(com.beust.jcommander.JCommander)"

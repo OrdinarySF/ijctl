@@ -10,17 +10,18 @@ import com.jetbrains.ls.snapshot.api.impl.core.*
 import com.jetbrains.lsp.protocol.URI
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.ServiceLoader
 
 private fun importOptions(root: Path): InitializeOptions {
     val sdk = Path.of(System.getenv("JAVA_HOME"))
-    val pom = URI(root.resolve("pom.xml").toUri().toString())
-    // Forward the sandbox temp options, leaving Maven's repository and artifact defaults alone.
-    val maven = ConfiguredProject(type = "maven", path = pom, javaHome = sdk,
-        env = mapOf("JAVA_TOOL_OPTIONS" to System.getenv("JAVA_TOOL_OPTIONS")), skipGenerateSources = true)
-    return InitializeOptions(defaultSdk = sdk, projects = listOf(maven),
+    val entry = URI((if (buildTool == "jps") root else root.resolve(buildFile)).toUri().toString())
+    val workerEnv = listOf("JAVA_TOOL_OPTIONS", "GRADLE_USER_HOME").mapNotNull { key ->
+        System.getenv(key)?.let { key to it }
+    }.toMap()
+    val project = ConfiguredProject(type = buildTool, path = entry, javaHome = sdk,
+        env = workerEnv, skipGenerateSources = true)
+    return InitializeOptions(defaultSdk = sdk, projects = listOf(project),
         skipMavenGenerateSources = true, phasedImport = false)
 }
 
@@ -44,11 +45,9 @@ private suspend fun checkModel(server: LSServer, root: Path): SourceModel {
         server.indexingProgress.first { it is LSServer.IndexingProgress.UpToDate }
     }
     println("index: UpToDate")
-    val expectedModules = Files.readAllLines(Path.of("modules.txt"))
-    val expectedFiles = Files.readAllLines(Path.of("sources.txt")).toSet()
     return server.withAnalysisContext {
         val project = contextOf<LSAnalysisContext>().project
-        readAction { validateIndex(project, root, expectedModules, expectedFiles) }
+        readAction { validateIndex(project, root) }
     }
 }
 
@@ -66,8 +65,9 @@ fun withReadyWorkspace(resume: Boolean, body: suspend (Analysis) -> Unit) {
 
     runBlocking {
         withAnalyzer(isUnitTestMode = false) { analyzer ->
-            val extensions = setOf("LSCommonServerExtension", "JavaBaseLanguageServerExtension",
+            val extensions = mutableSetOf("LSCommonServerExtension", "JavaBaseLanguageServerExtension",
                 "WorkspaceImportLanguageServerExtension")
+            if (Snapshot.kotlin) extensions.add("KotlinLanguageServerExtension")
             val config = LSConfiguration(ServiceLoader.load(LanguageServerExtension::class.java)
                 .filter { it.javaClass.simpleName in extensions }.map { it.configuration })
             val opts = importOptions(root)
@@ -93,8 +93,8 @@ fun withReadyWorkspace(resume: Boolean, body: suspend (Analysis) -> Unit) {
                                     check(state == null) { "Unexpected reimport on resume" }
                                 } else {
                                     val folder = checkNotNull(state).folders.single()
-                                    check(state.phase.name == "FINISHED" && folder.tool == "maven" &&
-                                        folder.status.name == "SUCCESS") { "Maven import failed: $state" }
+                                    check(state.phase.name == "FINISHED" && folder.tool == buildTool &&
+                                        folder.status.name == "SUCCESS") { "$buildTool import failed: $state" }
                                 }
                                 mark("awaitInitialImport")
                                 val model = checkModel(server, root)

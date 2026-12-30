@@ -189,6 +189,74 @@ fn installed_client_selects_reactor_without_trusting_checkout_state() {
 
 #[cfg(feature = "standalone")]
 #[test]
+fn gradle_root_uses_settings_across_nested_modules_and_stops_at_git() {
+    let f = Fixture::new("gradle");
+    let root = f.0.join("gradle");
+    let module = root.join("modules/service");
+    let src = module.join("src/main/kotlin");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(root.join("settings.gradle.kts"), "").unwrap();
+    fs::write(module.join("build.gradle"), "").unwrap();
+    let start = |explicit: bool| {
+        let mut cmd = f.command();
+        if explicit {
+            cmd.env("IJCTL_PROJECT", &root);
+        } else {
+            cmd.env_remove("IJCTL_PROJECT");
+        }
+        let r = cmd
+            .current_dir(&src)
+            .args(["--json", "start"])
+            .output()
+            .unwrap();
+        assert_eq!(r.status.code(), Some(3));
+        serde_json::from_slice::<Value>(&r.stdout).unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let count = || fs::read_dir(f.0.join("state/projects")).unwrap().count();
+    assert!(start(false).contains("IJCTL_SERVER_HOME"));
+    assert!(start(true).contains("IJCTL_SERVER_HOME"));
+    assert_eq!(count(), 2); // Maven fixture + one Gradle build
+    fs::create_dir(module.join(".git")).unwrap();
+    assert!(start(false).contains("IJCTL_SERVER_HOME"));
+    assert_eq!(count(), 3);
+    fs::remove_file(root.join("settings.gradle.kts")).unwrap();
+    std::os::unix::fs::symlink(module.join("build.gradle"), root.join("build.gradle.kts")).unwrap();
+    assert!(start(true).contains("unlinked"));
+}
+
+#[cfg(feature = "standalone")]
+#[test]
+fn idea_project_requires_modules_and_prefers_the_build_system() {
+    let f = Fixture::new("jps");
+    let root = f.0.join("jps");
+    let src = root.join("src/sample");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::create_dir(root.join(".idea")).unwrap();
+    let run = || {
+        let r = f
+            .command()
+            .env_remove("IJCTL_PROJECT")
+            .current_dir(&src)
+            .args(["--json", "start"])
+            .output()
+            .unwrap();
+        assert_eq!(r.status.code(), Some(3));
+        String::from_utf8(r.stdout).unwrap()
+    };
+    fs::write(root.join(".idea/workspace.xml"), "").unwrap();
+    assert!(!run().contains("IJCTL_SERVER_HOME"));
+    fs::write(root.join(".idea/modules.xml"), "").unwrap();
+    assert!(run().contains("IJCTL_SERVER_HOME"));
+    std::os::unix::fs::symlink("missing", root.join("build.gradle")).unwrap();
+    assert!(run().contains("unlinked build.gradle"));
+}
+
+#[cfg(feature = "standalone")]
+#[test]
 fn first_license_check_can_create_only_the_vendor_directories() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -335,11 +403,22 @@ fn uninstall_rejects_links_unsafe_roots_and_busy_projects() {
         busy.try_lock().unwrap();
         refuse(&state);
     }
-    let pom = f.0.join(".work/pom.xml");
-    fs::write(&pom, "not an ijctl snapshot").unwrap();
-    refuse(&state);
-    assert_eq!(fs::read_to_string(&pom).unwrap(), "not an ijctl snapshot");
-    fs::remove_file(pom).unwrap();
+    fs::create_dir(f.0.join(".work/.idea")).unwrap();
+    for file in [
+        "pom.xml",
+        "build.gradle",
+        "settings.gradle.kts",
+        ".idea/modules.xml",
+    ] {
+        let marker = f.0.join(".work").join(file);
+        fs::write(&marker, "not an ijctl snapshot").unwrap();
+        refuse(&state);
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap(),
+            "not an ijctl snapshot"
+        );
+        fs::remove_file(marker).unwrap();
+    }
     std::os::unix::fs::symlink(f.0.join("project"), state.join("runtime")).unwrap();
     refuse(&state);
     assert!(f.0.join("project/pom.xml").exists());

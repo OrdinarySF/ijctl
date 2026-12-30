@@ -2,16 +2,24 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+from . import OUT, ROOT, WORK
+
 MANIFEST = (ROOT / "cli/Cargo.toml").read_text()
 NAME, = re.findall(r'^name = "([a-z][a-z0-9_-]*)"$', MANIFEST, re.M)
 VERSION, = re.findall(r'^version = "([0-9]+\.[0-9]+\.[0-9]+)"$', MANIFEST, re.M)
+STANDALONE_RELEASE = OUT / "release" / NAME
 MAC_ARM = "aarch64-apple-darwin"
 TARGETS = (MAC_ARM, "x86_64-apple-darwin",
            "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl",
            "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc")
+
+
+def executable(target):
+    return NAME + ".exe" if "-windows-" in target else NAME
 
 
 def output(*cmd):
@@ -52,3 +60,28 @@ class Compiler:
         subprocess.run(["cargo", command, *features, "--locked", "--offline", *profile,
                         "--manifest-path", ROOT / "cli/Cargo.toml", "--target", target, *args],
                        check=True, cwd=ROOT, env=env)
+
+
+def publish(binary, destination):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        copy = shutil.copy2(binary, tmp)
+        os.replace(copy, destination)
+    print("Built", destination)
+
+
+def build_client(*, release):
+    """Keep thin clients separate from standalone builds, even on Apple silicon."""
+    rust = Compiler()
+    WORK.mkdir(mode=0o700, exist_ok=True)
+    target = WORK / "target"
+    profile = "release" if release else "debug"
+    if release:
+        rust.cargo(rust.host, target, "test", "--all-targets")
+    rust.cargo(rust.host, target, "build", release=release)
+    name = executable(rust.host)
+    publish(target / rust.host / profile / name, OUT / "client" / profile / name)
+
+
+if __name__ == "__main__":
+    build_client(release=False)

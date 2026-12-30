@@ -14,19 +14,15 @@ import tarfile
 import tempfile
 import zipfile
 
-from .client import Compiler, MAC_ARM, NAME, ROOT, TARGETS, VERSION
+from . import OUT, ROOT, WORK
+from .client import Compiler, MAC_ARM, NAME, TARGETS, VERSION, executable
 
 PACKAGE = f"{NAME}-{VERSION}"
-OUT = ROOT / "out"
 
 
 def check(ok, message):
     if not ok:
         raise ValueError(message)
-
-
-def executable(target):
-    return NAME + ".exe" if target.endswith("-msvc") else NAME
 
 
 def filename(target):
@@ -159,7 +155,8 @@ def native(target, *, target_dir=None):
     rust = Compiler()
     # The Linux runner itself is GNU; the release artifact is self-contained musl.
     check(rust.host.replace("-linux-gnu", "-linux-musl") == target, "Use a matching native runner")
-    dest = target_dir or OUT / "target"
+    WORK.mkdir(mode=0o700, exist_ok=True)
+    dest = target_dir or WORK / "delivery-target"
     from .daemon import JAR, verify
     daemon = JAR if target == MAC_ARM else None
     if daemon:

@@ -20,7 +20,7 @@ class LocalBuild(unittest.TestCase):
         self.source = self.root / 'daemon/Example.kt'
         self.source.parent.mkdir()
         self.source.write_text('fun main() {}')
-        self.jar = self.root / 'ijctl-daemon.jar'
+        self.jar = self.root / 'out/daemon/ijctl-daemon.jar'
         self.lock = self.root / 'reviewed.lock'
         self.classes = self.root / 'classes'
         self.classes.mkdir()
@@ -34,6 +34,24 @@ class LocalBuild(unittest.TestCase):
         daemon.bundle(self.classes)
         self.lock.write_bytes(self.jar.with_suffix('.lock').read_bytes())
         daemon.verify(self.jar.read_bytes())
+
+    def test_thin_clients_do_not_overwrite_standalone_builds(self):
+        from tools import client
+        out, work = self.root / 'out', self.root / '.work'
+        with patch.multiple(client, ROOT=self.root, OUT=out, WORK=work), patch.object(client, 'Compiler') as compiler:
+            compiler.return_value.host = 'aarch64-apple-darwin'
+            for profile in ('debug', 'release'):
+                standalone = out / profile / 'ijctl'
+                standalone.parent.mkdir(parents=True)
+                standalone.write_bytes(b'standalone')
+                binary = work / 'target' / compiler.return_value.host / profile / 'ijctl'
+                binary.parent.mkdir(parents=True)
+                binary.write_bytes(profile.encode())
+                client.build_client(release=profile == 'release')
+                self.assertEqual(standalone.read_bytes(), b'standalone')
+                self.assertEqual((out / 'client' / profile / 'ijctl').read_bytes(), profile.encode())
+        self.assertFalse((self.root / 'ijctl').exists())
+        self.assertFalse((out / 'ijctl').exists())
 
     def test_reuse_needs_no_compiler_or_engine(self):
         self.reviewed()

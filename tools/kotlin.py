@@ -49,7 +49,8 @@ def compile_daemon(*, list_inputs=False):
 
     if list_inputs:
         kotlin = driver.parent.parent
-        print(__file__, daemon.__file__, ROOT / "tools/local.py", driver, kotlin / "build.txt",
+        print(__file__, daemon.__file__, ROOT / "tools/__init__.py", ROOT / "tools/local.py",
+              driver, kotlin / "build.txt",
               *sorted((kotlin / "lib").glob("*.jar")), jdk / "release", jdk / "bin/java",
               jdk / "lib/modules", engine / "build.txt", engine / "product-info.json",
               *sources, *jars, sep="\n")
