@@ -11,7 +11,7 @@
 - [ ] 确认可信 Daemon 制品来源及目标提交。经授权运行 CI，复核实际支持的平台、校验清单、第三方声明和发布说明。只发布已单独验收的目标。
 - [ ] 用 Developer ID Application 签名 macOS CLI（标识符 `ijctl.cli`），启用 Hardened Runtime 和安全时间戳。将签名后的 `ijctl` 放进 ZIP 提交给 Apple，确认 `notarytool` 最终状态为 `Accepted`。交付的 tar.gz 必须包含同一份二进制，核对校验清单并从交付包解压复验：`codesign --verify --strict --check-notarization -R='notarized' ./ijctl`。裸 Mach-O 不能直接装订票据；不要以 `spctl --assess --type execute` 对应用包的判断代替 CLI 公证检查。
 - [ ] 在干净机器上从实际下载入口验收首次运行。SSH 复制的文件可能不含浏览器下载隔离标记，公证检查通过也不能代替这一步。
-- [ ] 发布前更新 [CHANGELOG](../CHANGELOG.md) 的状态和日期。打标签、上传制品和创建 Release 均为另外的人工操作。
+- [ ] 发布前更新 [CHANGELOG](../CHANGELOG.md) 的状态和日期。经审核由维护者推送正式标签，再由[正式发布工作流](RELEASE.md)签名、公证、上传和发布。手动交付不会自动发布。
 
 ## 交付边界
 
@@ -39,7 +39,7 @@ PR、推送至 `main` 或手动选择 **ijctl tests** 时运行。不要求配�
 
 ## 手动交付：ijctl candidate delivery
 
-1. 仅 `workflow_dispatch` 触发。先检查来源为 `main` 或与 `cli/Cargo.toml` 一致的 `vX.Y.Z` 标签，再调用同一提交的 **ijctl tests**。所有测试通过后才能打包。Rust 版本由测试工作流的 `RUSTUP_TOOLCHAIN` 固定并传给打包任务。两条工作流均先获取 `cli/Cargo.lock` 锁定的 crate，再离线执行 Cargo 检查、测试或构建，无需在 runner 安装 just、kotlinc 或商业引擎。
+1. 可手动触发，也可由正式发布工作流通过 `workflow_call` 调用。仅后者允许[复用已发布的锁定 Daemon](RELEASE.md#4-确认可用的-daemon)。先检查来源为 `main` 或与 `cli/Cargo.toml` 一致的 `vX.Y.Z` 标签，再调用同一提交的 **ijctl tests**。所有测试通过后才能打包。Rust 版本由测试工作流的 `RUSTUP_TOOLCHAIN` 固定并传给打包任务。两条工作流均先获取 `cli/Cargo.lock` 锁定的 crate，再离线执行 Cargo 检查、测试或构建，无需在 runner 安装 just、kotlinc 或商业引擎。
 2. 六个平台分别调用与本地 `just release` 共用的 `tools.delivery native`，重新测试并链接交付版本。macOS ARM64 必须用已核验的自研 JAR，不能复用占位文件。检查文件格式、CPU、归档成员、权限与本机路径；从包中恢复程序并在隔离目录执行冒烟测试。中间 `candidate-<target>` 保留 1 天。
 3. 六个目标全部通过后，汇总任务重新验证归档，拒绝额外或缺失的包、重复成员和链接。生成归档校验清单 `SHA256SUMS` 及记录版本和提交号的 `REVISION`，同时附上 `LICENSE` 和 `THIRD_PARTY_NOTICES.md`。最终 `ijctl-delivery-<完整提交号>` 保留 14 天。不自动打标签、创建 Release、签名或公证。SHA-256 不是发行签名。
 
@@ -56,9 +56,9 @@ PR、推送至 `main` 或手动选择 **ijctl tests** 时运行。不要求配�
 
 ## npm 分发
 
-npm 只分发已签名、公证的 macOS ARM64 独立版。不要从仓库根目录或普通构建目录直接发布。
+npm 只分发已签名、公证的 macOS ARM64 独立版。[正式发布](RELEASE.md)使用 npm Trusted Publishing，以下是制品审核要求，不要从仓库根目录或普通构建目录直接发布。
 
-1. 在独立空目录准备 `package.json`、`README.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 和 `bin/ijctl`（0755）。从已验签的正式归档提取程序，不重编译、不改签。命令名和版本取自 [Cargo.toml](../cli/Cargo.toml)。npm 包名加上 `@wahr/` 作用域，设为 `@wahr/ijctl`；可执行文件仍叫 `ijctl`。
+1. 在独立空目录准备 `package.json`、`README.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 和 `bin/ijctl`（0755）。使用与已验签的正式归档完全相同的程序，不重编译、不改签。命令名和版本取自 [Cargo.toml](../cli/Cargo.toml)。npm 包名加上 `@wahr/` 作用域，设为 `@wahr/ijctl`；可执行文件仍叫 `ijctl`。
 2. 清单限定 `"os": ["darwin"]`、`"cpu": ["arm64"]` 和 `"bin": {"ijctl": "bin/ijctl"}`。使用 `files` 白名单，不添加安装脚本或依赖。
 3. 用 `npm pack --ignore-scripts` 生成包，核对五个文件、权限和可执行文件摘要。在临时前缀测试安装、命令链接、签名、公证、`npx` 与 npm 卸载。不要用 `ijctl uninstall` 移除 npm 链接。
 4. 只发布验收过的 `.tgz`。使用已核验的公开 HTTPS 制品地址，避免 npm 将本机路径写入公开元数据。先执行 `npm publish <制品地址> --access public --tag latest --ignore-scripts --dry-run`。另行核对实际待上传的清单及附件：`_from`、`_resolved` 不含本机路径或临时签名参数，`gitHead` 对应发布提交，附件与验收包逐字节一致。核实账号和官方 registry 后再正式发布。发布后从公共 registry 重新安装，复核版本、元数据、完整性和签名。不要把发布凭据写入仓库或 CI。

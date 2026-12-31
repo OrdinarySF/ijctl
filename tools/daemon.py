@@ -75,7 +75,9 @@ def verify_embedded(binary):
     offset = binary.find(MARKER.encode()) - 30
     if offset < 0:
         raise ValueError('Missing embedded daemon')
-    verify(binary[offset:offset + locked()['size']])
+    data = binary[offset:offset + locked()['size']]
+    verify(data)
+    return data
 
 
 def fetch():

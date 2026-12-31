@@ -36,6 +36,11 @@ local.properties
 *.zip
 *.p12
 *.pfx
+*.p8
+*.keychain-db
+*.tgz
+.npmrc
+node_modules/
 *.key
 *.pem
 *.jks

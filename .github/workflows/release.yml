@@ -1,0 +1,271 @@
+name: ijctl release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+# Serialize successive versions too: both channels share one latest pointer.
+concurrency:
+  group: ijctl-stable-release
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+  APPLE_CERTIFICATE_SHA1: ${{ vars.APPLE_CERTIFICATE_SHA1 }}
+  NPM_CONFIG_IGNORE_SCRIPTS: 'true'
+  NPM_CONFIG_AUDIT: 'false'
+  NPM_CONFIG_FUND: 'false'
+  NPM_CONFIG_LOGS_MAX: '0'
+  NPM_CONFIG_UPDATE_NOTIFIER: 'false'
+
+jobs:
+  gate:
+    if: >-
+      github.repository == 'OrdinarySF/ijctl' && github.repository_id == '1517648875' &&
+      github.ref_type == 'tag' && github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - name: Check mainline ancestry before running any checked-out code
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .merge_base_commit.sha)" == "$GITHUB_SHA" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -m tools.publish plan
+
+  delivery:
+    needs: gate
+    if: needs.gate.outputs.mode == 'new'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/cli.yml
+    with:
+      release: true
+
+  sign:
+    needs: delivery
+    runs-on: macos-15
+    timeout-minutes: 10
+    environment: apple-release
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      signed: ${{ steps.sign.outputs.signed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.delivery.outputs.artifact_id }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: out/delivery
+      - id: sign
+        env:
+          ARCHIVE_SHA256: ${{ needs.delivery.outputs.archive_sha256 }}
+          APPLE_P12_BASE64: ${{ secrets.APPLE_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+        run: python3 -B -m tools.apple sign
+      - name: Remove temporary keychain even on cancellation
+        if: always()
+        run: |
+          dir="$RUNNER_TEMP/ijctl-apple"
+          if [[ -f "$dir/sign.keychain-db" ]]; then security delete-keychain "$dir/sign.keychain-db"; fi
+          rm -rf -- "$dir"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/signed/ijctl
+          if-no-files-found: error
+          retention-days: 7
+
+  notarize:
+    needs: sign
+    runs-on: macos-15
+    timeout-minutes: 40
+    environment: apple-release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact_id }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: out/signed
+      - name: Resume or submit, verify Accepted, archive hash, CDHash and online ticket
+        env:
+          SIGNED_SHA256: ${{ needs.sign.outputs.signed }}
+          APPLE_KEY_BASE64: ${{ secrets.APPLE_KEY_BASE64 }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
+        run: python3 -B -m tools.apple notarize
+      - name: Remove temporary App Store Connect key even on cancellation
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/ijctl-apple"
+
+  package:
+    needs: [sign, notarize]
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      bundle: ${{ steps.pack.outputs.bundle }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.artifact_id }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: out/signed
+      - id: pack
+        env:
+          SIGNED_SHA256: ${{ needs.sign.outputs.signed }}
+        run: |
+          test "$(npm --version)" = 11.21.3
+          python3 -B -m tools.release pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/release-assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  github:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: out/release-assets
+      - name: Validate all five assets before publishing a checked draft
+        env:
+          BUNDLE_SHA256: ${{ needs.package.outputs.bundle }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -m tools.publish github
+
+  verify:
+    needs: [gate, package, github]
+    if: >-
+      !cancelled() && needs.gate.result == 'success' &&
+      (needs.gate.outputs.mode == 'resume' || needs.github.result == 'success')
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      integrity: ${{ steps.check.outputs.integrity }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - id: check
+        env:
+          MODE: ${{ needs.gate.outputs.mode }}
+          BUNDLE_SHA256: ${{ needs.package.outputs.bundle }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(npm --version)" = 11.21.3
+          python3 -B -m tools.publish verify
+
+  npm:
+    needs: verify
+    if: "!cancelled() && needs.verify.result == 'success' && needs.verify.outputs.publish == 'yes'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - name: Trusted Publishing with provenance (no npm token or lifecycle scripts)
+        env:
+          TGZ_SHA256: ${{ needs.verify.outputs.integrity }}
+          GH_TOKEN: ${{ github.token }}
+          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/empty.npmrc
+          NPM_CONFIG_GLOBALCONFIG: ${{ runner.temp }}/empty-global.npmrc
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/npm-publish
+        run: |
+          test "$(npm --version)" = 11.21.3
+          python3 -B -m tools.publish npm
+
+  installed:
+    needs: [verify, npm]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      (needs.npm.result == 'success' || needs.verify.outputs.publish == 'no')
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - name: Verify anonymous registry bytes, latest install and online ticket
+        env:
+          TGZ_SHA256: ${{ needs.verify.outputs.integrity }}
+        run: python3 -B -m tools.publish installed
