@@ -6,14 +6,15 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
 
-from . import daemon
+from . import ROOT, daemon
 from .delivery import check, smoke_test, MAC_ARM
 from .release import (ASSETS, BUNDLE, NAME, NPM, REGISTRY, REPO, TAG, TGZ, URL, VERSION,
-                      clean, manifest, notes, output, readme, regular, revision, source, validate, version)
+                      clean, manifest, matching, notes, output, readme, regular, revision, source, validate, version)
 
 API = f'repos/{REPO}'
 PACKAGE = REGISTRY + '@wahr%2fijctl'
@@ -140,11 +141,10 @@ def check_npm(meta, tgz, sha):
           'Conflicting npm version, source or integrity')
 
 
-def npm_command(tgz, *, dry_run):
-    args = ['npm', 'publish', URL + TGZ, '--ignore-scripts', '--access=public', '--tag=latest',
-            '--registry=' + REGISTRY, '--json', '--dry-run' if dry_run else '--provenance']
-    with tempfile.TemporaryDirectory() as tmp:
-        report = json.loads(subprocess.check_output(args, cwd=tmp))[NPM]
+def dry_run(tgz):
+    args = ['npm', 'publish', './' + TGZ, '--offline', '--ignore-scripts', '--access=public', '--tag=latest',
+            '--registry=' + REGISTRY, '--json', '--dry-run']
+    report = json.loads(subprocess.check_output(args, cwd=BUNDLE))[NPM]
     check(report['name'] == NPM and report['version'] == VERSION and report['integrity'] == integrity(tgz)
           and report['entryCount'] == 5 and not report['bundled'], 'npm resolved an unexpected archive')
 
@@ -159,33 +159,44 @@ def verify_public(sha, expected):
     for name in ASSETS:
         (BUNDLE / name).write_bytes(get(URL + name))
     check_assets(release, assets(BUNDLE))
-    binary, _ = validate(BUNDLE, sha, expected)
+    binary, fingerprint = validate(BUNDLE, sha, expected)
     with tempfile.TemporaryDirectory() as tmp:
         cli = Path(tmp).resolve() / NAME
         cli.write_bytes(binary)
         cli.chmod(0o755)
         verify(cli, notarized=True)
+        smoke_test(MAC_ARM, binary, cli.parent)
     tgz = regular(BUNDLE / TGZ)
     existing = registry()
     if existing is not None:
         check_npm(existing, tgz, sha)
     else:
-        npm_command(tgz, dry_run=True)
-    output(integrity=daemon.sha(tgz), publish='yes' if existing is None else 'no')
+        dry_run(tgz)
+        validate(BUNDLE, sha, fingerprint)
+    output(bundle=fingerprint, integrity=daemon.sha(tgz), publish='yes' if existing is None else 'no')
 
 
 def publish_npm(sha, digest):
     check(os.environ.get('ACTIONS_ID_TOKEN_REQUEST_URL') and os.environ.get('ACTIONS_ID_TOKEN_REQUEST_TOKEN')
           and not any(os.environ.get(k) for k in ('NPM_TOKEN', 'NODE_AUTH_TOKEN', 'NPM_ID_TOKEN')),
           'Expected GitHub OIDC only')
+    path = BUNDLE / TGZ
+    stat = path.lstat()
+    tgz = matching(path, digest)
+    validate(BUNDLE, sha, os.environ['BUNDLE_SHA256'])
     existing = registry()
-    tgz = get(URL + TGZ)
-    check(daemon.sha(tgz) == digest, 'GitHub npm asset changed')
     if existing is not None:
         check_npm(existing, tgz, sha)
         print('Identical version already published; verifying without another publish')
         return
-    npm_command(tgz, dry_run=False)
+    # validate() already matched package.json and README byte-for-byte to this checkout.
+    # Preserve a public source URL in registry metadata without using it as a fetch spec.
+    meta = dict(manifest(sha), readme=readme().decode(), readmeFilename='README.md',
+                _from=URL + TGZ, _resolved=URL + TGZ, _integrity=integrity(tgz))
+    clean(json.dumps(meta).encode())
+    request = dict(manifest=meta, sha256=digest, identity=[str(stat.st_dev), str(stat.st_ino), str(stat.st_ctime_ns)])
+    subprocess.run(['node', ROOT / 'tools/npm.cjs', Path(shutil.which('npm')).resolve()],
+                   input=json.dumps(request).encode(), cwd=BUNDLE, check=True)
 
 
 def installed(sha, digest):

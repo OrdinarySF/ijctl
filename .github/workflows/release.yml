@@ -200,6 +200,8 @@ jobs:
     outputs:
       integrity: ${{ steps.check.outputs.integrity }}
       publish: ${{ steps.check.outputs.publish }}
+      bundle: ${{ steps.check.outputs.bundle }}
+      artifact_id: ${{ steps.seal.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -217,6 +219,14 @@ jobs:
         run: |
           test "$(npm --version)" = 11.21.3
           python3 -B -m tools.publish verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.check.outputs.publish == 'yes'
+        id: seal
+        with:
+          name: verified-public-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/release-assets/
+          if-no-files-found: error
+          retention-days: 7
 
   npm:
     needs: verify
@@ -236,8 +246,15 @@ jobs:
         with:
           node-version: '26.15.1'
           package-manager-cache: false
-      - name: Trusted Publishing with provenance (no npm token or lifecycle scripts)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact_id }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: out/release-assets
+      - name: Publish only the verified local archive with OIDC and provenance
         env:
+          BUNDLE_SHA256: ${{ needs.verify.outputs.bundle }}
           TGZ_SHA256: ${{ needs.verify.outputs.integrity }}
           GH_TOKEN: ${{ github.token }}
           NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/empty.npmrc

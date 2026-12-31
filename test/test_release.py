@@ -91,6 +91,9 @@ class Policy(unittest.TestCase):
         self.assertEqual([k for k, v in jobs.items() if 'id-token: write' in v], ['npm'])
         self.assertEqual([k for k, v in jobs.items() if 'contents: write' in v], ['github'])
         self.assertIn('environment: npm-release', jobs['npm'])
+        self.assertIn('artifact-ids: ${{ needs.verify.outputs.artifact_id }}', jobs['npm'])
+        self.assertIn('BUNDLE_SHA256: ${{ needs.verify.outputs.bundle }}', jobs['npm'])
+        self.assertIn('path: out/release-assets/', jobs['verify'])
         self.assertEqual([k for k, v in jobs.items() if 'secrets.' in v], ['sign', 'notarize'])
         for job in ('sign', 'notarize'):
             self.assertIn('environment: apple-release', jobs[job])
@@ -246,36 +249,65 @@ class Publication(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'downgrade'):
             publish.registry()
 
-    @patch('tools.publish.subprocess.check_output')
+    @patch('tools.publish.subprocess.run')
     @patch('tools.publish.registry')
-    @patch('tools.publish.get', return_value=b'bytes')
-    def test_missing_oidc_and_conflicts_never_publish(self, get, registry, invoke):
+    @patch('tools.publish.get', side_effect=AssertionError('publisher must not refetch the archive'))
+    @patch('tools.publish.validate')
+    def test_only_verified_local_bytes_can_reach_npm(self, validate, get, registry, invoke):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name).resolve()
+        path = folder / release.TGZ
+        path.write_bytes(b'bytes')
         digest = daemon.sha(b'bytes')
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.object(publish, 'BUNDLE', folder), patch.dict(os.environ, {}, clear=True):
             with self.assertRaisesRegex(ValueError, 'OIDC'):
                 publish.publish_npm(SHA, digest)
-            get.assert_not_called()
-            os.environ.update(ACTIONS_ID_TOKEN_REQUEST_URL='test', ACTIONS_ID_TOKEN_REQUEST_TOKEN='test')
-            with self.assertRaisesRegex(ValueError, 'asset changed'):
+            registry.assert_not_called()
+            os.environ.update(ACTIONS_ID_TOKEN_REQUEST_URL='test', ACTIONS_ID_TOKEN_REQUEST_TOKEN='test',
+                              BUNDLE_SHA256='b' * 64)
+            with self.assertRaisesRegex(ValueError, 'digest'):
                 publish.publish_npm(SHA, '0' * 64)
-            integrity = 'sha512-' + base64.b64encode(hashlib.sha512(b'bytes').digest()).decode()
             registry.return_value = dict(release.manifest(SHA), dist={
-                'tarball': publish.TARBALL, 'shasum': hashlib.sha1(b'bytes').hexdigest(), 'integrity': integrity})
+                'tarball': publish.TARBALL, 'shasum': hashlib.sha1(b'bytes').hexdigest(),
+                'integrity': publish.integrity(b'bytes')})
             publish.publish_npm(SHA, digest)
             registry.return_value['gitHead'] = '2' * 40
             with self.assertRaisesRegex(ValueError, 'Conflicting npm'):
                 publish.publish_npm(SHA, digest)
-            invoke.assert_not_called()
             registry.return_value = None
-            invoke.return_value = json.dumps({release.NPM: {
-                'name': release.NPM, 'version': release.VERSION, 'integrity': integrity,
-                'entryCount': 5, 'bundled': [],
-            }}).encode()
-            publish.publish_npm(SHA, digest)
+            validate.side_effect = ValueError('bad bundle')
+            with self.assertRaisesRegex(ValueError, 'bad bundle'):
+                publish.publish_npm(SHA, digest)
+            invoke.assert_not_called()
+            validate.side_effect = None
+            with patch('tools.publish.shutil.which', return_value='/bin/npm'):
+                publish.publish_npm(SHA, digest)
+            validate.assert_called_with(folder, SHA, 'b' * 64)
             invoke.assert_called_once()
-            self.assertEqual(invoke.call_args.args[0][:3], ['npm', 'publish', release.URL + release.TGZ])
-            self.assertIn('--provenance', invoke.call_args.args[0])
-            self.assertNotIn('--dry-run', invoke.call_args.args[0])
-            with self.assertRaisesRegex(ValueError, 'unexpected archive'):
-                publish.npm_command(b'changed', dry_run=True)
-            self.assertIn('--dry-run', invoke.call_args.args[0])
+            self.assertEqual(invoke.call_args.kwargs['cwd'], folder)
+            self.assertNotIn(release.URL + release.TGZ, invoke.call_args.args[0])
+            request = json.loads(invoke.call_args.kwargs['input'])
+            self.assertEqual(request['sha256'], digest)
+            self.assertEqual(request['manifest']['gitHead'], SHA)
+            self.assertEqual(request['manifest']['_resolved'], release.URL + release.TGZ)
+            self.assertNotIn(str(folder), json.dumps(request))
+            get.assert_not_called()
+
+    @unittest.skipUnless(shutil.which('node') and os.name == 'posix', 'Node on a POSIX host required')
+    def test_publish_buffer_is_pinned_before_oidc_and_upload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(['node', release.ROOT / 'test/npm.cjs'], cwd=tmp, check=True,
+                           env={'PATH': os.environ['PATH']})
+
+    @patch('tools.publish.subprocess.check_output')
+    def test_dry_run_is_local_and_integrity_checked(self, invoke):
+        invoke.return_value = json.dumps({release.NPM: {
+            'name': release.NPM, 'version': release.VERSION, 'integrity': publish.integrity(b'other'),
+            'entryCount': 5, 'bundled': [],
+        }}).encode()
+        with self.assertRaisesRegex(ValueError, 'unexpected archive'):
+            publish.dry_run(b'bytes')
+        self.assertEqual(invoke.call_args.kwargs['cwd'], release.BUNDLE)
+        self.assertEqual(invoke.call_args.args[0][:3], ['npm', 'publish', './' + release.TGZ])
+        self.assertIn('--dry-run', invoke.call_args.args[0])

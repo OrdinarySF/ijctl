@@ -61,7 +61,7 @@ npm 只分发已签名、公证的 macOS ARM64 独立版。[正式发布](RELEAS
 1. 在独立空目录准备 `package.json`、`README.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md` 和 `bin/ijctl`（0755）。使用与已验签的正式归档完全相同的程序，不重编译、不改签。命令名和版本取自 [Cargo.toml](../cli/Cargo.toml)。npm 包名加上 `@wahr/` 作用域，设为 `@wahr/ijctl`；可执行文件仍叫 `ijctl`。
 2. 清单限定 `"os": ["darwin"]`、`"cpu": ["arm64"]` 和 `"bin": {"ijctl": "bin/ijctl"}`。使用 `files` 白名单，不添加安装脚本或依赖。
 3. 用 `npm pack --ignore-scripts` 生成包，核对五个文件、权限和可执行文件摘要。在临时前缀测试安装、命令链接、签名、公证、`npx` 与 npm 卸载。不要用 `ijctl uninstall` 移除 npm 链接。
-4. 只发布验收过的 `.tgz`。使用已核验的公开 HTTPS 制品地址，避免 npm 将本机路径写入公开元数据。先执行 `npm publish <制品地址> --access public --tag latest --ignore-scripts --dry-run`。另行核对实际待上传的清单及附件：`_from`、`_resolved` 不含本机路径或临时签名参数，`gitHead` 对应发布提交，附件与验收包逐字节一致。核实账号和官方 registry 后再正式发布。发布后从公共 registry 重新安装，复核版本、元数据、完整性和签名。不要把发布凭据写入仓库或 CI。
+4. 只发布验收过的本地 `.tgz`。无发布权限的复验任务从 GitHub 公开地址取回全部附件并校验，对本地文件执行 `npm publish ./<文件名>.tgz --offline --access public --tag latest --ignore-scripts --dry-run`，按同一次运行的 artifact ID 交给 npm 任务。后者再次核对整个制品集和 tgz，使用 [npm 发布入口](../tools/npm.cjs) 将已核验的内存字节直接交给 npm，不按 URL 重新下载。清单中 `_from`、`_resolved` 只记录公开 HTTPS 来源，不含本机路径或临时签名参数，`gitHead` 对应发布提交。发布后从公共 registry 重新安装，复核版本、元数据、完整性和签名。不使用长期 npm 令牌。
 
 ## 维护者本地验收
 

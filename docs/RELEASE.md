@@ -76,7 +76,10 @@ npm trust github @wahr/ijctl --repo=OrdinarySF/ijctl --file=release.yml --env=np
 
 3. 经审核合入主线，等待**目标 SHA 在 main 上的 push 测试**全部通过。核对当前 HEAD、版本、CHANGELOG 与已批准的 SHA，确认两端无冲突。仅由获准维护者在该 SHA 创建对应正式标签并推送这一个标签。**不要用临时标签测试**。CI 本身不建标签或提交，也不会把其他版本一起推送。
 4. 查看 `ijctl release`。它在运行仓库脚本前检查主线关系，复核标签解引用、版本、`test.yml` 结果，再复用 `cli.yml → test.yml`。只从本次 run 的指定 artifact ID 取候选，校验 `REVISION`、归档、架构和内嵌 JAR。Apple 阶段验证签名、时间戳、Hardened Runtime、Apple `Accepted`、ZIP 摘要、CDHash 和在线票据。裸 CLI 不支持 stapling。
-5. 用同一份签名程序生成 tar.gz 和 npm tgz，只发布这两个归档、`SHA256SUMS`、`LICENSE`、`THIRD_PARTY_NOTICES.md`。先核对草稿及五个 GitHub 摘要，再发布 Latest。匿名下载复验后，npm 从公开的固定 HTTPS 地址发布。最终用独立前缀从 registry 安装 latest，检查版本和公证。核对 GitHub Release、npm 的 `gitHead`、来源、integrity、provenance 和实际安装结果。
+5. 用同一份签名程序生成 tar.gz 和 npm tgz，只发布这两个归档、`SHA256SUMS`、`LICENSE`、`THIRD_PARTY_NOTICES.md`。先核对草稿及五个 GitHub 摘要，再发布 Latest。无发布权限的复验任务匿名下载、复验签名与票据、比对两个包内的程序，并对本地 tgz 做 npm dry-run。按同一次运行的 artifact ID 交接五个文件、制品集指纹和 tgz 摘要；恢复发布也走这一流程。
+6. npm 任务从受控目录复核制品、签名程序字节一致性、清单、README、许可及摘要。[发布入口](../tools/npm.cjs) 只读取本地普通文件，拒绝链接、文件身份变更与摘要不一致；申请 OIDC 授权后再次核对文件身份。发布与 provenance 使用同一个已验证的内存缓冲区，不重新下载或打包。公开 GitHub URL 仅作为来源写入元数据，避免 npm 将本机路径写入 registry。最后从 registry 安装 latest，检查版本、`gitHead`、来源、integrity 和公证，并核对 npm provenance。
+
+发布入口使用固定 Node.js 26.15.1 中 npm 11.21.3 自带的 Trusted Publishing 实现和 `libnpmpublish` 11.2.1。OIDC 模块是 npm 的内部接口，升级前必须重新核对其行为，以及附件、来源字段和 provenance，不能直接改用 `npm publish <URL>` 或将本地文件路径用于正式发布。
 
 ## 失败与重跑
 
