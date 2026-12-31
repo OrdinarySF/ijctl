@@ -1,0 +1,46 @@
+{
+  "name": "@wahr/ijctl",
+  "version": "0.0.2",
+  "private": true,
+  "description": "Find direct Java and Kotlin callers in Maven, Gradle JVM and IntelliJ IDEA projects with IntelliJ PSI. Native CLI for macOS on Apple silicon.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/OrdinarySF/ijctl#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OrdinarySF/ijctl.git"
+  },
+  "bugs": {
+    "url": "https://github.com/OrdinarySF/ijctl/issues"
+  },
+  "keywords": [
+    "java",
+    "kotlin",
+    "maven",
+    "gradle",
+    "intellij",
+    "jps",
+    "psi",
+    "cli",
+    "find-references",
+    "code-intelligence"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "bin": {
+    "ijctl": "bin/ijctl"
+  },
+  "files": [
+    "bin/ijctl",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}
